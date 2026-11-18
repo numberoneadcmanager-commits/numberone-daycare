@@ -1048,7 +1048,8 @@ async function saveDispatchToLog() {
   var ids=new Set(entries.map(function(r){return String(r.ID);}));
   var items=entries.map(function(r){return {action:'upsert',key:'ID',value:r.ID,data:r,expectedToken:byId[r.ID]?byId[r.ID]._writeToken:null};});
   old.forEach(function(r){if(!ids.has(String(r.ID)))items.push({action:'delete',id:r.ID,expectedToken:r._writeToken});});
-  if(items.length>100){statusEl.textContent='배차 변경이 100행을 초과합니다. 범위를 나누어 처리해주세요.';return;}
+  if(items.length>300){statusEl.textContent='배차 변경이 너무 많습니다 (새 배차 '+entries.length+'건 + 기존 '+old.length+'건). 관리자에게 알려주세요.';return;}
+  if(old.length>40&&!confirm('⚠️ 이 날짜 '+direction+'에 기존 배차 기록이 '+old.length+'건 쌓여 있습니다 (보통 10~20건).\n이번 저장으로 기존 기록을 모두 이 계획으로 대체하고, 지운 기록은 삭제 보관함에 남깁니다. 계속할까요?'))return;
   if(!confirm(direction+' 배차 '+entries.length+'건을 저장하고, 기존 계획 '+old.length+'건을 이 계획으로 대체할까요?'))return;
   _dispatchPending={items:items,scope:{date:iso,direction:direction},count:entries.length};
   return finishDispatchBatch();
