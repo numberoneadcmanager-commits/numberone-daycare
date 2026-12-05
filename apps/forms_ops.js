@@ -787,7 +787,7 @@ function openIncidentForMember(mid, mName){
   if(info && member) info.textContent = (member['Medicaid']||'') + ' · ' + (member['생년월일']||'').slice(0,10);
   var d = document.getElementById('inc-date'); if(d) d.value = new Date().toLocaleDateString('sv-SE');
   var t = document.getElementById('inc-time'); if(t) t.value = new Date().toTimeString().slice(0,5);
-  ['inc-location','inc-desc','inc-action','inc-witness'].forEach(function(id){
+  ['inc-location','inc-desc','inc-action','inc-witness','inc-followup','inc-clsite'].forEach(function(id){
     var e = document.getElementById(id); if(e) e.value='';
   });
   var st = document.getElementById('inc-save-status'); if(st) st.textContent='';
@@ -812,6 +812,7 @@ async function saveIncidentLog(){
     '장소': gv2('inc-location'), '설명': gv2('inc-desc'),
     '조치': gv2('inc-action'), '목격자': gv2('inc-witness'),
     'DOH보고': gv2('inc-doh'),
+    '후속조치': gv2('inc-followup'), 'CL사이트': gv2('inc-clsite'),
     '작성자': _currentUser?(_currentUser.name||''):'',
     '작성시각': new Date().toLocaleString('ko-KR')
   };

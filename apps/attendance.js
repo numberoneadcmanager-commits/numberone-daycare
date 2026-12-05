@@ -65,7 +65,7 @@ async function loadAttFromSheets(iso,options) {
     if(!res||!res.ok||!Array.isArray(res.data))throw new Error('출결 조회 응답을 확인하지 못했습니다.');
     var next={};
     res.data.forEach(function(r){var mid=String(r['멤버ID']||'');if(!mid)return;
-      next[mid]={sdcAuth:r['SDCAUTH']||'',transportAuth:r['교통AUTH']||'',transportCount:r['교통횟수']==null?'':r['교통횟수'],authWarning:r['AUTH확인']||'',status:String(r['상태']||''),signIn:String(r['Sign-in']||''),signOut:String(r['Sign-out']||''),memo:String(r['메모']||''),start:String(r['시작일']||''),end:String(r['종료일']||''),writer:String(r['작성자']||'')};
+      next[mid]={sdcAuth:r['SDCAUTH']||'',transportAuth:r['교통AUTH']||'',transportCount:r['교통횟수']==null?'':r['교통횟수'],authWarning:r['AUTH확인']||'',status:String(r['상태']||''),signIn:String(r['Sign-in']||''),signOut:String(r['Sign-out']||''),memo:String(r['메모']||''),start:String(r['시작일']||''),end:String(r['종료일']||''),writer:String(r['작성자']||''),clReason:String(r['결석사유']||''),clReasonOrig:String(r['결석사유']||'')};
     });
     WriteGuard.adopt(res,function(){_attCache[iso]=next;allR[iso]=Object.assign({},next);_attReady[iso]=true;});
     return true;
@@ -89,7 +89,7 @@ function renderAtt() {
       ds = ' (' + r.start.slice(5) + (r.end ? ' ~ ' + r.end.slice(5) : ' ~') + ')';
     const etag   = r.editedAt ? '<span class="etag">수정됨</span>' : '';
     const sigStr = (r.signIn || r.signOut)
-      ? `<div style="font-size:10px;color:#34C759;margin-top:2px">🕐 ${r.signIn || '—'} ~ 🕔 ${r.signOut || '—'}</div>`
+      ? `<div style="font-size:10px;color:#34C759;margin-top:2px">🕐 ${normTime(r.signIn) || r.signIn || '—'} ~ 🕔 ${normTime(r.signOut) || r.signOut || '—'}</div>`
       : '';
     // 아직 상태 표시 안 한 사람 = 기본 출석 예정 (종이 출석부가 원본, 이 앱은 예외만 빠르게 표시)
     const pendingTag = !s ? '<span style="font-size:9px;color:#8E8E93;background:#F2F2F7;border-radius:8px;padding:1px 6px;margin-left:4px">기본출석 예정</span>' : '';
@@ -109,6 +109,7 @@ function renderAtt() {
         <button class="abt ${s==='absent'   ?'s-absent'  :''}" onclick="qSet('${iso}','${m.id}','absent')">❌결석</button>
         <button class="abt ${s==='travel'   ?'s-travel'  :''}" onclick="openAttModal('${iso}','${m.id}','travel')">✈️여행</button>
         <button class="abt ${s==='hospital' ?'s-hospital':''}" onclick="openAttModal('${iso}','${m.id}','hospital')">🏥입원</button>
+        ${(s==='in'||s==='late')?`<button class="abt ${r.signOut?'s-in':''}" onclick="qSignOut('${iso}','${m.id}')" title="센터를 떠난 시간 기록">🚪하원${r.signOut?' ✓':''}</button>`:''}
         <button class="abt" onclick="openAttModal('${iso}','${m.id}',null)" style="color:#8E8E93">•••</button>
       </div>
       <button class="btn-sm" onclick="wfRecordServices('${iso}','${m.id}')">AUTH / 교통 확인 · ${r.transportCount===''||r.transportCount==null?'횟수 미확인':r.transportCount+'회'}</button>
@@ -209,6 +210,7 @@ async function qSet(iso, mid, st, options) {
   } else {
     const ex = r[mid] || {};
     upd = { ...ex, status: st, updatedAt: now2() };
+    if (st === 'in' || st === 'late') upd.clReason = '';
     if (past && ex.status && ex.status !== st) upd.editedAt = now2();
     if ((st === 'in' || st === 'late') && !ex.signIn && !past) upd.signIn = now2();
 
@@ -242,7 +244,7 @@ function attendanceWriteBody(iso,mid,r){
   const nameKr=member.kr||'';
   const nameEn=member.en||''; // 감사(Audit) 시 시트에서 바로 확인할 수 있도록 영문 이름도 기록
   const author=_currentUser?(_currentUser.name||''):'';
-  return {
+  const body = {
       action:  'upsert',
       sheet:   '출결',
       key:     '날짜',
@@ -263,6 +265,9 @@ function attendanceWriteBody(iso,mid,r){
         '작성자':   author,
       },
   };
+  // CenterLight 결석 사유: 값이 있거나 예전에 값이 있었을 때만 보냄 (지울 때도 반영)
+  if (r.clReason || r.clReasonOrig) body.data['결석사유'] = r.clReason || '';
+  return body;
 }
 async function saveAttToSheets(iso, mid, r, options) {
   options=options||{};var rowKey=iso+'|'+mid;
@@ -288,8 +293,9 @@ function openAttModal(iso, mid, fs) {
   document.getElementById('m-memo').value    = r.memo    || '';
   document.getElementById('m-start').value   = r.start   || '';
   document.getElementById('m-end').value     = r.end     || '';
-  document.getElementById('m-signin').value  = r.signIn  || '';
-  document.getElementById('m-signout').value = r.signOut || '';
+  document.getElementById('m-signin').value  = normTime(r.signIn);
+  document.getElementById('m-signout').value = normTime(r.signOut);
+  attClReasonSync(m, r.clReason || '', fs || r.status || null);
 
   mCurSt = fs || r.status || null;
   ['in','late','absent','travel','hospital','leave'].forEach(s => {
@@ -313,6 +319,7 @@ function setMSt(s) {
   });
   document.getElementById('att-modal-date-section').style.display =
     ['travel','hospital','leave'].includes(s) ? 'block' : 'none';
+  attClReasonSync(MEMBERS.find(x => x.id === popId), (document.getElementById('m-clreason') || {}).value || '', s);
   if (['travel','hospital','leave'].includes(s) && !document.getElementById('m-start').value)
     document.getElementById('m-start').value = popDate || todayISO;
   document.getElementById('m-chips').innerHTML = (QT[s] || [])
@@ -336,6 +343,9 @@ async function saveAttModal() {
     signOut:  document.getElementById('m-signout').value,
     updatedAt: now2(),
   };
+  const clWrap = document.getElementById('m-clreason-wrap');
+  if (clWrap && clWrap.style.display !== 'none') data.clReason = document.getElementById('m-clreason').value;
+  else if (mCurSt === 'in' || mCurSt === 'late') data.clReason = '';
   if (past && ex.status) data.editedAt = now2();
   if(!await saveAttToSheets(popDate,popId,data))return;
   closeOv('ov-att');renderAtt();
@@ -560,3 +570,23 @@ function saveToStorage() {}
 
 
 
+
+// ── CenterLight: 결석 사유 (CenterLight 멤버만) ─────────────────
+var CL_ABSENCE_REASONS = ['Declined/Refused', 'Sick', 'Hospitalization', 'Vacation', 'Out of Area', 'Weather', 'Other [notes]'];
+function clDefaultReason(status) { return { hospital: 'Hospitalization', travel: 'Vacation', leave: 'Vacation' }[status] || ''; }
+function attClReasonSync(m, current, status) {
+  const wrap = document.getElementById('m-clreason-wrap'), sel = document.getElementById('m-clreason');
+  if (!wrap || !sel) return;
+  const show = !!m && m.ins === 'CLP' && !!status && status !== 'in' && status !== 'late';
+  wrap.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  sel.innerHTML = '<option value="">— 선택 —</option>' + CL_ABSENCE_REASONS.map(x => `<option>${x}</option>`).join('');
+  sel.value = current || clDefaultReason(status);
+}
+// 하원(센터를 떠난) 시간 기록 — CenterLight Time Out
+async function qSignOut(iso, mid) {
+  const r = getRec(iso)[mid] || {};
+  if (r.signOut && !confirm('하원 시간이 이미 ' + (normTime(r.signOut) || r.signOut) + '로 기록돼 있습니다. 지금 시각으로 바꿀까요?')) return;
+  if (iso !== todayISO && !confirm('오늘이 아닌 날짜입니다. 지금 시각을 하원 시간으로 넣지 말고 ••• 에서 실제 시간을 입력하는 게 맞습니다. 그래도 지금 시각으로 넣을까요?')) return;
+  if (await saveAttToSheets(iso, mid, { signOut: now2(), updatedAt: now2() })) renderAtt();
+}

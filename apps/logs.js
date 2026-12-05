@@ -51,6 +51,7 @@ function renderIncidents() {
         <div class="log-footer">
           <span class="log-meta">목격자: ${inc['목격자'] || '—'} · ${inc['작성자'] || '—'}</span>
           <div class="log-actions">
+            ${(typeof clIsCLMember==='function'&&clIsCLMember(inc['멤버ID'])) ? `<button class="btn-sm" style="color:#0C447C" onclick="clDownloadIncident('${inc['ID']}')">CenterLight 양식</button>` : ''}
             <button class="btn-sm" onclick="editLog('incident','${inc['ID']}')">수정</button>
             <button class="btn-danger" onclick="delLog('incident','${inc['ID']}')">삭제</button>
           </div>
@@ -65,7 +66,9 @@ function openIncModal(id = null) {
   document.getElementById('inc-date').value   = inc ? inc['날짜']   : todayISO;
   document.getElementById('inc-time').value   = inc ? inc['시간']   : new Date().toTimeString().slice(0, 5);
   document.getElementById('inc-sev').value    = inc ? inc['심각도'] : 'Minor';
-  document.getElementById('inc-type').value   = inc ? inc['유형']   : '낙상';
+  document.getElementById('inc-type').value   = inc ? (typeof clAppIncidentType==='function'?clAppIncidentType(inc['유형']):inc['유형']) : 'Fall';
+  document.getElementById('inc-followup').value = inc ? (inc['후속조치'] || '') : '';
+  document.getElementById('inc-clsite').value = inc ? (inc['CL사이트'] || '') : '';
   document.getElementById('inc-loc').value    = inc ? inc['장소']   : '';
   document.getElementById('inc-desc').value   = inc ? inc['설명']   : '';
   document.getElementById('inc-action').value = inc ? inc['조치']   : '';
@@ -85,13 +88,16 @@ async function saveIncident() {
     '심각도': gv('inc-sev'), '유형': gv('inc-type'), '장소': gv('inc-loc'),
     '설명': gv('inc-desc'), '조치': gv('inc-action'), '목격자': gv('inc-wit'),
     'DOH보고': gv('inc-doh'), '작성자': gv('inc-writer'), '작성시각': new Date().toLocaleString('ko-KR'),
+    '후속조치': gv('inc-followup'), 'CL사이트': gv('inc-clsite'),
   };
+  if (mem.ins === 'CLP' && (!data['후속조치'] || !data['CL사이트']) && !confirm('CenterLight 멤버입니다. 후속 조치 필요 여부와 Primary Site가 비어 있으면 CenterLight 양식에 빈칸이 생깁니다. 그래도 저장할까요?')) return;
   if (!data['날짜'] || !data['설명']) { alert('날짜와 내용을 입력해주세요.'); return; }
   data['ID']=editId||('INC'+Date.now());
   try{await syncLog('incident',data);}catch(e){alert('❌ 저장 실패: '+e.message);return;}
   var idx=incidents.findIndex(x=>x['ID']===data['ID']);
   if(idx>=0)incidents[idx]={...incidents[idx],...data};else incidents.unshift(data);
   saveToStorage(); closeOv('ov-inc'); renderIncidents(); updateDashNow();
+  if (mem.ins === 'CLP' && typeof clIncidentReminder === 'function') clIncidentReminder();
 }
 
 // ── Activity ─────────────────────────────────────────────────
@@ -270,6 +276,8 @@ async function syncLog(sheet,data){
 // 출석자 전원에게 프로그램참여+식사지원 기본 체크, 예외/추가지원만 개별 조정
 // ══════════════════════════════════════════════════════════════
 window._dailyActAttendees = [];
+// 기본 체크 항목(메모칸 없음) — CenterLight 출석 보고서의 Meals / Gentle Exercise / Other Activities 근거
+const DACT_NO_NOTE = ['program', 'breakfast', 'lunch', 'exercise'];
 
 async function openDailyActivityModal() {
   document.getElementById('dact-date').value = todayISO;
@@ -321,7 +329,9 @@ async function loadDailyActivityAttendees() {
 
   const catBtns = [
     { cat:'program', icon:'🎨', label:'프로그램', defChecked:true },
-    { cat:'meal',    icon:'🍽️', label:'식사',     defChecked:true },
+    { cat:'breakfast', icon:'🥣', label:'아침',   defChecked:true },
+    { cat:'lunch',   icon:'🍽️', label:'점심',     defChecked:true },
+    { cat:'exercise', icon:'🤸', label:'체조',    defChecked:true },
     { cat:'social',  icon:'💬', label:'소셜',     defChecked:false },
     { cat:'admin',   icon:'📄', label:'서류',     defChecked:false },
     { cat:'adl',     icon:'🚿', label:'ADL',      defChecked:false },
@@ -366,7 +376,7 @@ function updateDailyProgramName() { /* 저장 시점에 값 읽어서 사용, �
 function dailyActToggleAll(cat, checked) {
   document.querySelectorAll('.dact-cat[data-cat="' + cat + '"]').forEach(cb => {
     cb.checked = checked;
-    if (cat !== 'program' && cat !== 'meal') toggleDactNote(cb.dataset.mid, cat, cb);
+    if (!DACT_NO_NOTE.includes(cat)) toggleDactNote(cb.dataset.mid, cat, cb);
   });
 }
 
@@ -409,7 +419,9 @@ async function saveDailyActivityLog() {
 
   const catMeta = {
     program: { label:'프로그램참여', name: programName },
-    meal:    { label:'식사지원',     name:'식사 지원' },
+    breakfast: { label:'아침식사',   name:'Breakfast' },
+    lunch:   { label:'점심식사',     name:'Lunch' },
+    exercise:{ label:'체조',         name:'Gentle Exercise (morning stretching)' },
     social:  { label:'소셜지원',     name:'소셜/정서적 지원' },
     admin:   { label:'서류지원',     name:'서류/행정 지원' },
     adl:     { label:'ADL지원',      name:'ADL 지원' },
@@ -430,7 +442,7 @@ async function saveDailyActivityLog() {
           '활동명': cat === 'program' ? programName : (note || catMeta[cat].name),
           '카테고리': catMeta[cat].label,
           '참여도': cat === 'program' ? 'Active — 적극 참여' : '',
-          '메모': (cat !== 'program' && cat !== 'meal') ? note : '',
+          '메모': !DACT_NO_NOTE.includes(cat) ? note : '',
           '작성자': writer, '작성시각': new Date().toLocaleString('ko-KR'),
         });
       }

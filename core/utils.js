@@ -24,8 +24,29 @@ function nextDay(iso) {
   return toISO(d);
 }
 
+// 출결 시간은 24시간 "HH:MM"으로 저장 (시간 입력칸·CenterLight 보고서와 같은 형식)
 function now2() {
-  return new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+  const d = new Date();
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+// 예전 형식 "오전 09:12" / "오후 3:05" / "9:05 AM" / "09:05:00" → "HH:MM" (알 수 없으면 '')
+function normTime(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  // 시트가 시간 값으로 바꿔 저장한 예전 기록 (1899-12-30T..Z) → 브라우저 시간대로 복원
+  if (/^1899-12-(29|30|31)T/.test(s)) {
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? '' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  const m = s.match(/(\d{1,2}):(\d{2})/);
+  if (!m) return '';
+  let h = parseInt(m[1], 10);
+  const min = m[2];
+  const pm = /오후|pm/i.test(s), am = /오전|am/i.test(s);
+  if (pm && h < 12) h += 12;
+  if (am && h === 12) h = 0;
+  if (h > 23 || +min > 59) return '';
+  return String(h).padStart(2, '0') + ':' + min;
 }
 
 // Auth 날짜 포맷 변환 (MM/DD/YYYY ↔ YYYY-MM-DD)

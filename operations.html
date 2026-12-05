@@ -280,13 +280,27 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
               <label>유형 / Type</label>
               <select class="fi" id="inc-type">
                 <option value="Fall">Fall — 낙상</option>
-                <option value="Medical">Medical — 의료</option>
-                <option value="Behavioral">Behavioral — 행동</option>
+                <option value="Injury">Injury — 부상</option>
+                <option value="Burn">Burn — 화상</option>
+                <option value="Illness">Illness — 질병/몸 상태</option>
+                <option value="Medical Emergency">Medical Emergency — 의료 응급</option>
+                <option value="Choking">Choking — 질식/사레</option>
+                <option value="Behavior/Emotional">Behavior/Emotional — 행동/정서</option>
                 <option value="Environmental">Environmental — 환경</option>
                 <option value="Elopement">Elopement — 이탈</option>
                 <option value="Abuse/Neglect">Abuse/Neglect — 학대/방치</option>
                 <option value="Other">Other — 기타</option>
               </select>
+            </div>
+          </div>
+          <div class="frow" style="margin-bottom:8px">
+            <div class="modal-input-wrap">
+              <label>후속 조치 필요 / Follow-Up Required</label>
+              <select class="fi" id="inc-followup"><option value="">— 선택 —</option><option value="Y">Y</option><option value="N">N</option></select>
+            </div>
+            <div class="modal-input-wrap">
+              <label>CenterLight Primary Site</label>
+              <select class="fi" id="inc-clsite"><option value="">— CenterLight 멤버만 —</option><option>99th St</option><option>Allerton</option><option>Amityville</option><option>Bushwick</option><option>Flushing</option><option>Grand St</option><option>Ridgewood (Seneca)</option><option>Rockaway Parkway</option><option>Stillwell</option><option>Wallerstein</option><option>Westchester</option></select>
             </div>
           </div>
           <div class="modal-input-wrap" style="margin-bottom:8px">
@@ -1281,7 +1295,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <script src="apps/medications.js?v=20260930cleanup4"></script>
 <script src="apps/pcsp.js?v=20261028sec1"></script>
   <script src="apps/staff_ops.js?v=20260929accuracy1"></script>
-  <script src="apps/forms_ops.js?v=20261022asmt1"></script>
+  <script src="apps/forms_ops.js?v=20261206cl1"></script>
   <script src="apps/documents.js?v=20261028sec1"></script>
   <script src="apps/training_ops.js?v=20261005sadc2"></script>
   <script src="apps/admin.js?v=20261028sec1"></script>
