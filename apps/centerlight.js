@@ -120,22 +120,38 @@ async function clFillTemplate(b64,rows){
   var isTime=function(st){var f=fmtOf(st);return timeFmts.indexOf(f)>=0||(custom[f]&&/h/i.test(custom[f])&&!/y|d/i.test(custom[f].replace(/\[[^\]]*\]/g,'')));};
   var isDate=function(st){var f=fmtOf(st);return (f>=14&&f<=17)||f===22||(custom[f]&&/[dy]/i.test(custom[f].replace(/\[[^\]]*\]/g,'')));};
   // 필요하면 시간/날짜 스타일을 하나씩 추가 (양식 원래 스타일은 그대로)
-  var added={};function addXf(numFmtId){if(added[numFmtId]!=null)return added[numFmtId];var count=xfList.length,xf='<xf numFmtId="'+numFmtId+'" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf>';sx=sx.replace(/<cellXfs count="\d+"([^>]*)>([\s\S]*?)<\/cellXfs>/,function(_,a,b){return '<cellXfs count="'+(count+1)+'"'+a+'>'+b+xf+'</cellXfs>';});xfList.push(xf);added[numFmtId]=count;return count;}
-  var header=(xml.match(/<row [^>]*r="1"[\s\S]*?<\/row>/)||[''])[0];
+  // 추가 스타일은 원래 입력 칸처럼 잠금 해제 (CenterLight 출석 양식은 보호된 시트)
+  var added={};function addXf(numFmtId){if(added[numFmtId]!=null)return added[numFmtId];var count=xfList.length,xf='<xf numFmtId="'+numFmtId+'" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1" applyProtection="1"><alignment horizontal="center"/><protection locked="0"/></xf>';sx=sx.replace(/<cellXfs count="\d+"([^>]*)>([\s\S]*?)<\/cellXfs>/,function(_,a,b){return '<cellXfs count="'+(count+1)+'"'+a+'>'+b+xf+'</cellXfs>';});xfList.push(xf);added[numFmtId]=count;return count;}
+  // 양식에 미리 만들어진 줄(입력 칸 서식·잠금 해제)을 그대로 살려서 값만 넣음
+  var sd=(xml.match(/<sheetData>([\s\S]*)<\/sheetData>/)||[])[1]||'',tplRows={};
+  (sd.match(/<row [\s\S]*?<\/row>|<row [^>]*\/>/g)||[]).forEach(function(rx){
+    var rn=+(rx.match(/ r="(\d+)"/)||[])[1],styles={};
+    (rx.match(/<c [^>]*>/g)||[]).forEach(function(c){var ref=(c.match(/ r="([A-Z]+)\d+"/)||[])[1],st=(c.match(/ s="(\d+)"/)||[])[1];if(ref&&st!=null){var ci=0;for(var k=0;k<ref.length;k++)ci=ci*26+(ref.charCodeAt(k)-64);styles[ci-1]=st;}});
+    tplRows[rn]={xml:rx,styles:styles,attrs:((rx.match(/^<row ([^>]*?)\/?>/)||[])[1]||'').replace(/\s*r="\d+"/,'').replace(/\s*spans="[^"]*"/,'')};
+  });
+  var header=(tplRows[1]&&tplRows[1].xml)||'';
+  var styleAt=function(r,ci){var t=tplRows[r]||tplRows[2];return t&&t.styles[ci]!=null?t.styles[ci]:colStyle[ci];};
   var maxCol=0,body=rows.map(function(cells,ri){
     var r=ri+2;maxCol=Math.max(maxCol,cells.length);
-    return '<row r="'+r+'">'+cells.map(function(c,ci){
-      if(c==null||c.s==='')return '';
-      var ref=clColLetter(ci)+r,st=colStyle[ci],sAttr=function(x){return x!=null?' s="'+x+'"':'';};
+    var t=tplRows[r]||tplRows[2],attrs=t&&t.attrs?' '+t.attrs.trim():'';
+    var filled={};cells.forEach(function(c,ci){if(c!=null&&c.s!=='')filled[ci]=1;});
+    var out=cells.map(function(c,ci){
+      var ref=clColLetter(ci)+r,st=styleAt(r,ci),sAttr=function(x){return x!=null?' s="'+x+'"':'';};
+      if(c==null||c.s==='')return st!=null?'<c r="'+ref+'"'+sAttr(st)+'/>':'';
       if(c.d!=null){var ds=st!=null&&isDate(st)?st:addXf(14);return '<c r="'+ref+'"'+sAttr(ds)+'><v>'+clDateSerial(c.d)+'</v></c>';}
       if(c.tm!=null){var f=clTimeFraction(c.tm);if(f==null)return '';var ts=st!=null&&isTime(st)?st:addXf(18);return '<c r="'+ref+'"'+sAttr(ts)+'><v>'+f+'</v></c>';}
       if(c.n!=null)return '<c r="'+ref+'"'+sAttr(st)+'><v>'+Number(c.n)+'</v></c>';
       return '<c r="'+ref+'"'+sAttr(st)+' t="inlineStr"><is><t xml:space="preserve">'+clXmlEsc(c.s)+'</t></is></c>';
-    }).join('')+'</row>';
+    }).join('');
+    // 양식 줄에 있지만 우리가 안 쓰는 칸(서식만 있는 칸)도 남김
+    if(t)Object.keys(t.styles).forEach(function(k){k=+k;if(k>=cells.length)out+='<c r="'+clColLetter(k)+r+'" s="'+t.styles[k]+'"/>';});
+    return '<row r="'+r+'"'+attrs+'>'+out+'</row>';
   }).join('');
-  xml=xml.replace(/<sheetData>[\s\S]*<\/sheetData>|<sheetData\/>/,'<sheetData>'+header+body+'</sheetData>');
-  var lastCol=(xml.match(/<dimension ref="A1:([A-Z]+)\d+"/)||[])[1]||clColLetter(Math.max(maxCol-1,0));
-  xml=xml.replace(/<dimension ref="[^"]*"\/>/,'<dimension ref="A1:'+lastCol+(rows.length+1)+'"/>');
+  // 데이터 아래의 빈 양식 줄(입력 칸)은 그대로 둠 — 엑셀에서 직접 추가 입력 가능
+  var rest=Object.keys(tplRows).map(Number).filter(function(n){return n>rows.length+1;}).sort(function(a,b){return a-b;}).map(function(n){return tplRows[n].xml;}).join('');
+  xml=xml.replace(/<sheetData>[\s\S]*<\/sheetData>|<sheetData\/>/,'<sheetData>'+header+body+rest+'</sheetData>');
+  var dm=xml.match(/<dimension ref="A1:([A-Z]+)(\d+)"/),lastCol=dm?dm[1]:clColLetter(Math.max(maxCol-1,0)),lastRow=Math.max(rows.length+1,dm?+dm[2]:0);
+  xml=xml.replace(/<dimension ref="[^"]*"\/>/,'<dimension ref="A1:'+lastCol+lastRow+'"/>');
   sheet.data=enc.encode(xml);styles.data=enc.encode(sx);
   return clZip(files);
 }
