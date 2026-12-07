@@ -192,8 +192,10 @@ var CL_STATE={iso:'',rows:[],totalOnSite:0,unmarkedAll:0,day:{act:'',rows:{}},wa
 
 function clRecount(){
   var S=CL_STATE,recs=getRec(S.iso),total=0,un=0,excl=S.excl||{};
-  MEMBERS.forEach(function(m){var r=recs[m.id]||{};if(r.status==='in'||r.status==='late')total++;else if(!r.status&&!excl[m.id]&&scheduledOn(m,S.iso))un++;});
+  MEMBERS.forEach(function(m){var r=recs[String(m.id)]||{};if(r.status==='in'||r.status==='late')total++;else if(!r.status&&!excl[m.id]&&scheduledOn(m,S.iso))un++;});
   S.totalOnSite=total;S.unmarkedAll=un;
+  S.clIn=S.rows.filter(function(r){return r.present;}).length;
+  S.clOut=S.rows.filter(function(r){return r.status&&!r.present;}).length;
   S.warnings=un?['출석 예정인데 출석 표시가 안 된 멤버가 전체 '+un+'명 있습니다 (모든 보험). 출석 탭에서 결석을 표시하고 "나머지 전원 출석 확정"을 눌러야 총인원이 맞습니다.']:[];
 }
 function clApplyDefaults(row){
@@ -323,7 +325,7 @@ function clRenderPreview(){
     }).join('')+'</tbody></table></div>':'<div class="empty-msg">이 날짜에 출석 예정이거나 기록이 있는 CenterLight 멤버가 없습니다.</div>';
   var inc=(typeof incidents!=='undefined'?incidents:[]).filter(function(x){return String(x['날짜']||'').slice(0,10)===S.iso&&clIsCLMember(x['멤버ID']);});
   b.innerHTML=infoHTML+warn+actBar
-    +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 10px"><div class="sbox" style="min-width:140px"><div class="sv c-green">'+S.totalOnSite+'</div><div class="sl">모든 보험 출석 인원 (S칸·Occupancy)</div></div><div class="sbox" style="min-width:140px"><div class="sv c-blue">'+S.rows.length+'</div><div class="sl">CenterLight 멤버</div></div><div class="sbox" style="min-width:140px"><div class="sv '+(probs?'c-red':'c-green')+'">'+probs+'</div><div class="sl">확인 필요한 줄</div></div></div>'
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 10px"><div class="sbox" style="min-width:140px"><div class="sv c-green">'+S.totalOnSite+'</div><div class="sl">모든 보험 출석 인원 (S칸·Occupancy)</div></div><div class="sbox" style="min-width:160px"><div class="sv c-blue">'+(S.clIn||0)+' <span style="font-size:15px;color:#8E8E93">/ 결석 '+(S.clOut||0)+'</span></div><div class="sl">CenterLight 출석 / 결석 (명단 '+S.rows.length+'명)</div></div><div class="sbox" style="min-width:140px"><div class="sv '+(probs?'c-red':'c-green')+'">'+probs+'</div><div class="sl">확인 필요한 줄</div></div></div>'
     +table
     +'<div style="font-size:11px;color:#666;margin:6px 2px 12px">Y/N·Time In/Out·결석 사유는 <b>앱 출결에 바로 저장</b>됩니다 (총인원에도 반영, 바꾼 내역은 서버 변경 기록에 남음). 종이 Sign-In Sheet·출석부에 적힌 대로만 입력하세요. 식사·Socialization·Exercise는 출석자 기본값(Breakfast and Lunch / Yes / Yes)이며, 실제와 다른 멤버만 바꾸세요. 바꾼 내용은 자동 저장됩니다.</div>'
     +'<div style="background:#fff;border-radius:12px;padding:12px;margin-bottom:10px"><div style="font-weight:700;margin-bottom:8px">📊 엑셀 제출</div><div style="display:flex;gap:8px;flex-wrap:wrap">'
@@ -351,7 +353,8 @@ async function clSetYN(i,el){
   if(!val){el.value=cur;return;}
   var msg=val==='Y'?r.last+', '+r.first+' — 출석(Y)으로 바꿉니다. 앱 출결과 총인원에도 반영됩니다. Time In/Out을 이어서 입력해주세요.'
                    :r.last+', '+r.first+' — 결석(N)으로 바꿉니다. 앱 출결과 총인원에도 반영되고, 입력된 시간은 지워집니다. 결석 사유를 이어서 골라주세요.';
-  if(!confirm(msg)){el.value=cur;return;}
+  var t0=Date.now();
+  if(!confirm(msg)){el.value=cur;var st0=document.getElementById('cl-status');if(st0)st0.textContent=Date.now()-t0<50?'⚠️ 확인창이 브라우저에서 막혀 있어 바꾸지 못했습니다':'취소했습니다';return;}
   el.disabled=true;
   var patch=val==='Y'?{status:'in',clReason:'',updatedAt:now2()}:{status:'absent',signIn:'',signOut:'',clReason:'',updatedAt:now2()};
   var ok=await saveAttToSheets(CL_STATE.iso,r.mid,patch,{quiet:true});
@@ -359,6 +362,19 @@ async function clSetYN(i,el){
   r.status=patch.status;r.present=val==='Y';r.reason='';
   if(!r.present){r.timeIn='';r.timeOut='';}
   clApplyDefaults(r);clRecheck(r);clRecount();clRenderPreview();
+  await clRefreshFromServer(r.last+', '+r.first+' → '+val);
+}
+// 저장 후 서버의 출결을 다시 읽어 숫자·명단을 실제 기록 기준으로 다시 만듦
+async function clRefreshFromServer(label){
+  var st=document.getElementById('cl-status'),iso=CL_STATE.iso;
+  if(st)st.textContent='⏳ 서버 기록 확인 중…';
+  try{
+    if(_clDayTimer){clearTimeout(_clDayTimer);_clDayTimer=null;await clSaveDay();}
+    var ok=await loadAttFromSheets(iso,{quiet:true});
+    if(!ok){if(st)st.textContent='⚠️ 저장은 했지만 서버 확인을 못 했습니다 — ↻ 다시 불러오기를 눌러주세요';return;}
+    await clGather(iso);clRenderPreview();
+    st=document.getElementById('cl-status');if(st)st.textContent='✅ 저장됨'+(label?' ('+label+')':'')+' · 서버 기록 기준 총 '+CL_STATE.totalOnSite+'명';
+  }catch(e){if(st)st.textContent='⚠️ 서버 확인 실패: '+(e.message||e)+' — ↻ 다시 불러오기를 눌러주세요';}
 }
 async function clSetReason(i,val){
   var r=CL_STATE.rows[i];if(!r)return;var prev=r.reason,ok;
@@ -381,6 +397,7 @@ async function clSetTime(i,which,el){
   var ok=await saveAttToSheets(CL_STATE.iso,r.mid,patch,{quiet:true});
   if(ok)r[key]=val;else{el.value=prev;alert('시간을 출석 기록에 저장하지 못했습니다. 잠시 후 다시 시도해주세요.');}
   clRecheck(r);clRenderPreview();
+  var st=document.getElementById('cl-status');if(st&&ok)st.textContent='✅ 저장됨 ('+r.last+' '+(which==='in'?'Time In':'Time Out')+')';
 }
 
 // ── 엑셀 만들기 ─────────────────────────────────────────────────
