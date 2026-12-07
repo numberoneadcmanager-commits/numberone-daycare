@@ -698,7 +698,7 @@ async function generateDispatchPlan() {
   }
 
   var html = '';
-  var taxiCounter = 0, farVehicleCounter = 0;
+  var taxiCounter = 0, farVehicleCounter = 0, clNoTaxi = [];
   var farAssignments = [];
 
   var farClusters = _sortClusters(_clusterMembers(farMembers));
@@ -713,6 +713,8 @@ async function generateDispatchPlan() {
 
     // 택시는 4명까지만 태울 수 있음 — 그 이상은 여러 대로 자동 분리
     function _pushAsTaxis(members) {
+      // CenterLight 멤버는 택시로 보내지 않음 → 우리 차량(근거리 회차)으로 넘김
+      members = members.filter(function(m) { if (m.ins === 'CLP') { clNoTaxi.push(m); return false; } return true; });
       var remaining = members.slice();
       while (remaining.length) {
         taxiCounter++;
@@ -775,8 +777,9 @@ async function generateDispatchPlan() {
     });
   }
 
+  if (clNoTaxi.length) html += '<div style="font-size:12px;color:#0C447C;background:#E6F1FB;border-radius:8px;padding:6px 10px;margin:6px 0">CenterLight 멤버 ' + clNoTaxi.length + '명(' + clNoTaxi.map(function(m){return m.kr;}).join(', ') + ')은 택시 대신 우리 차량 회차로 배정했습니다.</div>';
   // ── 근거리: 같은 방식으로 클러스터링 후 차량 정원대로 채움 (택시 없이 전부 우리 차량) ──
-  var nearClusters = _sortClusters(_clusterMembers(nearMembers));
+  var nearClusters = _sortClusters(_clusterMembers(nearMembers.concat(clNoTaxi)));
   var batches = [];
   (function() {
     var curBatch = null, curLeft = 0;
@@ -924,6 +927,7 @@ function _dispatchAddMember(groupType, groupIdx, mid) {
   if (!group) return;
   var idx = plan.unassigned.findIndex(function(m) { return m.id === mid; });
   if (idx === -1) return;
+  if (group.mode === 'taxi' && plan.unassigned[idx].ins === 'CLP') { alert('CenterLight 멤버는 택시로 배정하지 않습니다. 우리 차량 그룹에 추가해주세요.'); _renderDispatchGroups(); return; }
   var member = plan.unassigned.splice(idx, 1)[0];
   group.members.push(member);
   if (group.cities && group.cities.indexOf(member.city) === -1) group.cities.push(member.city || '(주소없음)');

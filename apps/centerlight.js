@@ -217,7 +217,20 @@ async function clGather(iso){
   var dayRow=srows.find(function(r){return String(r['Key']||'')==='cl_day_'+iso;}),actRow=srows.find(function(r){return String(r['Key']||'')==='cl_activities';});
   var day={act:'',rows:{}};if(dayRow&&dayRow['Value']){try{day=Object.assign(day,JSON.parse(dayRow['Value']));}catch(e){}}
   if(actRow&&actRow['Value']){try{var list=JSON.parse(actRow['Value']);if(Array.isArray(list)&&list.length)CL_ACTS=list;}catch(e){}}
-  CL_STATE={iso:iso,rows:[],totalOnSite:0,unmarkedAll:0,day:day,excl:excl,warnings:[]};
+  if(!day.runs)day.runs={};if(!day.runBy)day.runBy={};
+  CL_STATE={iso:iso,rows:[],totalOnSite:0,unmarkedAll:0,day:day,excl:excl,warnings:[],runs:[]};
+  // 그날 배차 회차 (CenterLight 멤버가 탄 회차만) — 차량별 도착·출발 시간 입력용
+  try{
+    var tr=await Promise.all([SheetsAPI.readByRange('transportation',iso,iso),typeof loadVehicleFleetFromSheets==='function'?loadVehicleFleetFromSheets():null]);
+    var trecs=(tr[0]&&tr[0].ok&&Array.isArray(tr[0].data))?tr[0].data:[],cancel={};
+    trecs.forEach(function(t){if(t['그룹']==='캔슬')trpRiders(t).forEach(function(x){cancel[x.id]=1;});});
+    trecs.filter(function(t){return t['그룹']!=='캔슬'&&trpISO(t['날짜'])===iso;}).forEach(function(t){
+      var ids=trpRiders(t).filter(function(x){return x.m&&x.m.ins==='CLP'&&!cancel[x.id];}).map(function(x){return String(x.id);});
+      if(!ids.length)return;
+      var vi=trpVehicleInfo(t['차량'],trpDriverName(t['운전자']));
+      CL_STATE.runs.push({id:String(t['ID']||(t['방향']+'_'+t['차량'])),dir:t['방향']==='하원'?'out':'in',label:(vi.label||t['차량']||'')+(vi.driver?' ('+vi.driver+')':''),mids:ids});
+    });
+  }catch(e){CL_STATE.runsError=e.message||String(e);}
   MEMBERS.filter(function(m){return m.ins==='CLP';}).forEach(function(m){
     var r=recs[m.id]||{},st=r.status||(excl[m.id]&&excl[m.id].status)||'',fromExcl=!r.status&&!!st;
     if(!st&&!scheduledOn(m,iso))return;
@@ -225,6 +238,8 @@ async function clGather(iso){
     var row={mid:m.id,kr:m.kr,last:nm.last,first:nm.first,clId:String(m.mltc||'').trim(),status:st,present:st==='in'||st==='late',
       fromExcl:fromExcl,excl:ex,timeIn:normTime(r.signIn),timeOut:normTime(r.signOut),reason:(ex&&ex.raw?String(ex.raw['결석사유']||''):r.clReason)||'',problems:[]};
     if(st&&!row.present&&!row.reason)row.reason=clDefaultReason(st);
+    var amR=CL_STATE.runs.find(function(x){return x.dir==='in'&&x.mids.indexOf(String(m.id))>=0;}),pmR=CL_STATE.runs.find(function(x){return x.dir==='out'&&x.mids.indexOf(String(m.id))>=0;});
+    row.amRun=amR?amR.id:'';row.pmRun=pmR?pmR.id:'';row.amLabel=amR?amR.label:'';row.pmLabel=pmR?pmR.label:'';
     clApplyDefaults(row);clRecheck(row);CL_STATE.rows.push(row);
   });
   CL_STATE.rows.sort(function(a,b){return (a.last+a.first).localeCompare(b.last+b.first);});
@@ -311,7 +326,7 @@ function clRenderPreview(){
       var yn=!r.status?'':(r.present?'Y':'N');
       var ynCell=r.fromExcl?'<b>N</b><div style="font-size:10px;color:#888">기간 부재<br>출석 탭에서 변경</div>':clSel('cl-yn-'+i,['Y','N'],yn,'clSetYN('+i+',this)');
       return '<tr style="border-bottom:1px solid #eee'+(r.problems.length?';background:#FFF8F0':'')+'">'
-        +'<td style="padding:5px"><b>'+clEsc(r.last)+', '+clEsc(r.first)+'</b><div style="color:#888;font-size:10px">'+clEsc(r.kr)+'</div></td>'
+        +'<td style="padding:5px"><b>'+clEsc(r.last)+', '+clEsc(r.first)+'</b><div style="color:#888;font-size:10px">'+clEsc(r.kr)+'</div><div style="color:#0C447C;font-size:10px">'+(r.amLabel||r.pmLabel?clEsc((r.amLabel?'AM '+r.amLabel:'')+(r.amLabel&&r.pmLabel?' / ':'')+(r.pmLabel?'PM '+r.pmLabel:'')):(r.present?'<span style="color:#B35900">배차 없음 — 시간 개별 입력</span>':''))+'</div></td>'
         +'<td>'+clEsc(r.clId||'—')+'</td><td>'+ynCell+'</td>'
         +'<td>'+(r.status&&!r.present?clSel('cl-r-'+i,CL_ABSENCE_REASONS,r.reason,'clSetReason('+i+',this.value)')+(r.fromExcl&&r.excl?'<div style="font-size:10px;color:#888">('+clEsc(clUSDate(r.excl.start))+(r.excl.end?' ~ '+clEsc(clUSDate(r.excl.end)):' ~')+') 기간 전체</div>':''):'')+'</td>'
         +'<td>'+(r.present?'<input type="time" value="'+clEsc(r.timeIn)+'" onchange="clSetTime('+i+',\'in\',this)" style="font-size:12px;width:100px">':'')+'</td>'
@@ -324,7 +339,7 @@ function clRenderPreview(){
         +'<td style="color:#C0392B;font-size:11px">'+clEsc(r.problems.join(' · '))+'</td></tr>';
     }).join('')+'</tbody></table></div>':'<div class="empty-msg">이 날짜에 출석 예정이거나 기록이 있는 CenterLight 멤버가 없습니다.</div>';
   var inc=(typeof incidents!=='undefined'?incidents:[]).filter(function(x){return String(x['날짜']||'').slice(0,10)===S.iso&&clIsCLMember(x['멤버ID']);});
-  b.innerHTML=infoHTML+warn+actBar
+  b.innerHTML=infoHTML+warn+actBar+clRunsHTML()
     +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 10px"><div class="sbox" style="min-width:140px"><div class="sv c-green">'+S.totalOnSite+'</div><div class="sl">모든 보험 출석 인원 (S칸·Occupancy)</div></div><div class="sbox" style="min-width:160px"><div class="sv c-blue">'+(S.clIn||0)+' <span style="font-size:15px;color:#8E8E93">/ 결석 '+(S.clOut||0)+'</span></div><div class="sl">CenterLight 출석 / 결석 (명단 '+S.rows.length+'명)</div></div><div class="sbox" style="min-width:140px"><div class="sv '+(probs?'c-red':'c-green')+'">'+probs+'</div><div class="sl">확인 필요한 줄</div></div></div>'
     +table
     +'<div style="font-size:11px;color:#666;margin:6px 2px 12px">Y/N·Time In/Out·결석 사유는 <b>앱 출결에 바로 저장</b>됩니다 (총인원에도 반영, 바꾼 내역은 서버 변경 기록에 남음). 종이 Sign-In Sheet·출석부에 적힌 대로만 입력하세요. 식사·Socialization·Exercise는 출석자 기본값(Breakfast and Lunch / Yes / Yes)이며, 실제와 다른 멤버만 바꾸세요. 바꾼 내용은 자동 저장됩니다.</div>'
@@ -338,6 +353,46 @@ function clRenderPreview(){
     +'<button class="btn btn-secondary" onclick="clPrintSignIn(true)">Sign-In Sheet — 입력한 시간 채우기</button>'
     +'<button class="btn btn-secondary" onclick="clPrintTransport()">Daily Transportation Log</button></div>'
     +'<div style="font-size:11px;color:#666;margin-top:6px">Sign-In Sheet "입력한 시간 채우기"는 CenterLight Recreation Supervisor에게 괜찮은지 먼저 확인하고 쓰세요. 차량 로그는 기사가 시간·안전벨트·서명을 그 자리에서 적습니다.</div></div>';
+}
+// ── 차량별 도착·출발 시간 ───────────────────────────────────────
+function clRunsHTML(){
+  var S=CL_STATE;
+  if(S.runsError)return '<div style="background:#FFF4E5;border-radius:10px;padding:8px 10px;font-size:12px;margin-bottom:10px">⚠️ 배차 기록을 불러오지 못했습니다: '+clEsc(S.runsError)+' — 시간은 아래 표에서 개별로 입력하세요.</div>';
+  if(!S.runs.length)return '<div style="background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:12px;color:#666">🚐 이 날짜 배차에 CenterLight 멤버가 없습니다. 시간은 아래 표에서 개별로 입력하세요.</div>';
+  function col(dir,title,lbl){
+    var list=S.runs.filter(function(x){return x.dir===dir;});
+    return '<div style="flex:1;min-width:280px"><div style="font-weight:700;font-size:13px;margin-bottom:6px">'+title+'</div>'+(list.length?list.map(function(x){
+      var n=x.mids.filter(function(id){var r=S.rows.find(function(rr){return rr.mid===id;});return r&&r.present;}).length;
+      return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="flex:1;font-size:13px">🚐 '+clEsc(x.label)+' <span style="color:#888;font-size:11px">· 출석 '+n+'명</span></span><input type="time" value="'+clEsc(S.day.runs[x.id]||'')+'" onchange="clSetRunTime(\''+clEsc(x.id)+'\',this)" style="font-size:13px;width:110px" title="'+lbl+'"></div>';
+    }).join(''):'<div style="font-size:12px;color:#888">없음</div>')+'</div>';
+  }
+  return '<div style="background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:10px"><div style="font-weight:700;font-size:14px;margin-bottom:4px">🚐 차량별 도착·출발 시간</div><div style="font-size:11px;color:#888;margin-bottom:8px">종이 Sign-In Sheet를 보고 차마다 한 번씩 넣으면 그 차에 탄 출석(Y) CenterLight 멤버 전원의 Time In / Time Out이 채워집니다. 개별로 입력한 시간은 덮어쓰지 않습니다.</div><div style="display:flex;gap:18px;flex-wrap:wrap">'
+    +col('in','오전 — 센터 도착 (Time In)','센터 도착 시간')+col('out','오후 — 센터 출발 (Time Out)','센터 출발 시간')+'</div></div>';
+}
+async function clSetRunTime(runId,el){
+  var S=CL_STATE,run=S.runs.find(function(x){return x.id===runId;});if(!run)return;
+  var val=el.value||'',which=run.dir,key=which==='in'?'timeIn':'timeOut',field=which==='in'?'signIn':'signOut';
+  var prevRun=S.day.runs[runId]||'';
+  var targets=[],kept=[];
+  run.mids.forEach(function(id){
+    var r=S.rows.find(function(rr){return rr.mid===id;});if(!r||!r.present)return;
+    var by=(S.day.runBy[id]||{})[which];
+    if(!r[key]||by===runId)targets.push(r);else kept.push(r);
+  });
+  if(!val&&prevRun&&!confirm(run.label+' 시간을 지우면 이 차로 채운 '+targets.length+'명의 '+(which==='in'?'Time In':'Time Out')+'도 지워집니다. 지울까요?')){el.value=prevRun;return;}
+  el.disabled=true;
+  var st=document.getElementById('cl-status');if(st)st.textContent='⏳ '+run.label+' — '+targets.length+'명 저장 중…';
+  var fail=[];
+  for(var i=0;i<targets.length;i++){
+    var r=targets[i],patch={};patch[field]=val;
+    var ok=await saveAttToSheets(S.iso,r.mid,patch,{quiet:true});
+    if(ok){r[key]=val;var rb=S.day.runBy[r.mid]=S.day.runBy[r.mid]||{};if(val)rb[which]=runId;else delete rb[which];clRecheck(r);}
+    else fail.push(r.last+', '+r.first);
+  }
+  if(val)S.day.runs[runId]=val;else delete S.day.runs[runId];
+  clQueueDaySave();clRenderPreview();
+  st=document.getElementById('cl-status');
+  if(st)st.textContent=(fail.length?'❌ 저장 실패 '+fail.length+'명: '+fail.join(' / ')+' · ':'✅ ')+run.label+' '+(which==='in'?'도착':'출발')+' '+(clTime12(val)||'지움')+' → '+(targets.length-fail.length)+'명 입력'+(kept.length?' · '+kept.length+'명은 개별 시간 유지':'');
 }
 async function clSetDayAct(val){
   var S=CL_STATE,prev=S.day.act||'';
@@ -357,10 +412,18 @@ async function clSetYN(i,el){
   if(!confirm(msg)){el.value=cur;var st0=document.getElementById('cl-status');if(st0)st0.textContent=Date.now()-t0<50?'⚠️ 확인창이 브라우저에서 막혀 있어 바꾸지 못했습니다':'취소했습니다';return;}
   el.disabled=true;
   var patch=val==='Y'?{status:'in',clReason:'',updatedAt:now2()}:{status:'absent',signIn:'',signOut:'',clReason:'',updatedAt:now2()};
+  // Y로 바꿀 때 그 멤버가 탄 차량의 도착·출발 시간이 이미 있으면 함께 채움
+  var RT=CL_STATE.day.runs,RB=CL_STATE.day.runBy;
+  if(val==='Y'){
+    if(r.amRun&&RT[r.amRun]&&!r.timeIn){patch.signIn=RT[r.amRun];(RB[r.mid]=RB[r.mid]||{}).in=r.amRun;}
+    if(r.pmRun&&RT[r.pmRun]&&!r.timeOut){patch.signOut=RT[r.pmRun];(RB[r.mid]=RB[r.mid]||{}).out=r.pmRun;}
+  }else if(RB[r.mid])delete RB[r.mid];
   var ok=await saveAttToSheets(CL_STATE.iso,r.mid,patch,{quiet:true});
   if(!ok){alert('출석 기록에 저장하지 못했습니다. 잠시 후 다시 시도해주세요.');el.value=cur;el.disabled=false;return;}
   r.status=patch.status;r.present=val==='Y';r.reason='';
+  if(patch.signIn)r.timeIn=patch.signIn;if(patch.signOut)r.timeOut=patch.signOut;
   if(!r.present){r.timeIn='';r.timeOut='';}
+  clQueueDaySave();
   clApplyDefaults(r);clRecheck(r);clRecount();clRenderPreview();
   await clRefreshFromServer(r.last+', '+r.first+' → '+val);
 }
@@ -395,7 +458,7 @@ async function clSetTime(i,which,el){
   el.disabled=true;
   var patch={};patch[which==='in'?'signIn':'signOut']=val;
   var ok=await saveAttToSheets(CL_STATE.iso,r.mid,patch,{quiet:true});
-  if(ok)r[key]=val;else{el.value=prev;alert('시간을 출석 기록에 저장하지 못했습니다. 잠시 후 다시 시도해주세요.');}
+  if(ok){r[key]=val;var rb=CL_STATE.day.runBy[r.mid];if(rb){delete rb[which];clQueueDaySave();}}else{el.value=prev;alert('시간을 출석 기록에 저장하지 못했습니다. 잠시 후 다시 시도해주세요.');}
   clRecheck(r);clRenderPreview();
   var st=document.getElementById('cl-status');if(st&&ok)st.textContent='✅ 저장됨 ('+r.last+' '+(which==='in'?'Time In':'Time Out')+')';
 }
@@ -495,6 +558,8 @@ async function clPrintTransport(){
     trpRiders(t).forEach(function(rd){if(!rd.m||rd.m.ins!=='CLP'||cancels[rd.id])return;var x=who[rd.id]=who[rd.id]||{m:rd.m};if(pick&&!x.am)x.am=vi;if(!pick&&!x.pm)x.pm=vi;});
   });
   var people=Object.keys(who).map(function(k){return who[k];});
+  var noT=people.filter(function(x){var cr=(CL_STATE.rows||[]).find(function(rr){return rr.mid===String(x.m.id);});return !cr||!cr.present||!cr.timeIn||!cr.timeOut;}).length;
+  if(noT&&!confirm('Time In/Out이 아직 입력되지 않은 멤버가 '+noT+'명 있습니다.\n그 멤버의 Center Drop Off / Departure 칸은 비어서 인쇄됩니다.\n(아침 인쇄라면 그대로 인쇄하고, 하루 끝에 시간을 입력한 뒤 다시 인쇄하면 채워집니다)\n\n인쇄할까요?'))return;
   if(!people.length){alert(clUSDate(iso)+' 배차 기록에 CenterLight 멤버가 없습니다. 배차를 먼저 저장해주세요.');return;}
   var groups={};people.forEach(function(x){var v=x.am||x.pm,k=(v.label||'—')+'|'+(v.driver||'');(groups[k]=groups[k]||{v:v,dir:x.am?'AM':'PM',list:[]}).list.push(x);});
   var css='@page{size:letter landscape;margin:9mm}.logo{height:34px}.hd{display:flex;justify-content:space-between;align-items:center}.hd h1{font-size:16px;margin:0;letter-spacing:.5px}.meta{display:flex;gap:28px;font-size:12px;margin:8px 0 6px}.meta b{font-weight:bold}.meta span{border-bottom:1px solid #000;padding:0 6px;min-width:120px;display:inline-block}'
@@ -504,7 +569,9 @@ async function clPrintTransport(){
     for(var i=0;i<list.length;i+=19)chunks.push(list.slice(i,i+19));
     return chunks.map(function(ch,ci){
       var rows=ch.map(function(x){var nm=clNames(x.m),veh=[x.am?'AM '+x.am.label+(x.am.driver?' ('+x.am.driver+')':''):'',x.pm?'PM '+x.pm.label+(x.pm.driver?' ('+x.pm.driver+')':''):''].filter(Boolean).join(' / ');
-        return '<tr><td>'+clEsc(x.m.mltc||'')+'</td><td>'+clEsc(nm.last)+'</td><td>'+clEsc(nm.first)+'</td><td></td><td class="c">☐ Y &nbsp; ☐ N</td><td></td><td></td><td></td><td class="sig"><small>'+clEsc(veh)+'</small></td><td></td></tr>';}).join('');
+        // 센터 도착 = Sign-in, 센터 출발 = Sign-out (제출 화면에 입력한 시간 — Sign-In Sheet·출석 보고서와 같은 값)
+        var cr=(CL_STATE.rows||[]).find(function(rr){return rr.mid===String(x.m.id);})||{},tin=cr.present?clTime12(cr.timeIn):'',tout=cr.present?clTime12(cr.timeOut):'';
+        return '<tr><td>'+clEsc(x.m.mltc||'')+'</td><td>'+clEsc(nm.last)+'</td><td>'+clEsc(nm.first)+'</td><td></td><td class="c">☐ Y &nbsp; ☐ N</td><td class="c">'+clEsc(tin)+'</td><td class="c">'+clEsc(tout)+'</td><td></td><td class="sig"><small>'+clEsc(veh)+'</small></td><td></td></tr>';}).join('');
       return '<div class="pg"><div class="hd"><img class="logo" src="'+CL_TEMPLATES.logo+'" alt=""><h1>DAILY TRANSPORTATION LOG</h1><div style="font-size:10px">'+(chunks.length>1?'Page '+(ci+1)+' of '+chunks.length:'')+'</div></div>'
         +'<div class="meta"><div><b>Program Name:</b> <span>'+clEsc(I.acsName||'')+'</span></div><div><b>Date:</b> <span>'+clEsc(clUSDate(iso))+' ('+clEsc(clDayName(iso))+')</span></div><div><b>Vehicle:</b> <span>'+clEsc(g.v.label||'—')+(vehiclePlateOn&&g.v.base?' · '+clEsc(vehiclePlateOn(g.v.base,iso)||''):'')+'</span></div><div><b>Driver ('+g.dir+'):</b> <span>'+clEsc(g.v.driver||'')+'</span></div></div>'
         +'<table><thead><tr><th style="width:10%">Participant CL ID #</th><th style="width:11%">Participant Last Name</th><th style="width:11%">Participant First Name</th><th style="width:7%">Pick-Up Time</th><th style="width:8%">Seat Belt Verified</th><th style="width:8%">Center Drop Off Time</th><th style="width:8%">Departure time from Center</th><th style="width:8%">Drop off time @ Home</th><th style="width:15%">Driver Signature</th><th>Supervisor signature'+(I.transportSupervisor?'<br><small style="font-weight:normal">'+clEsc(I.transportSupervisor)+'</small>':'')+'</th></tr></thead><tbody>'+rows+'</tbody></table>'
