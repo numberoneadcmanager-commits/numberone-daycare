@@ -56,6 +56,13 @@ function goToday() {
 // ── Sheets에서 출결 로드 ──────────────────────────────────────
 // 출결 시트 한 줄 → 화면 기록
 function attRowToRec(r){return {sdcAuth:r['SDCAUTH']||'',transportAuth:r['교통AUTH']||'',transportCount:r['교통횟수']==null?'':r['교통횟수'],authWarning:r['AUTH확인']||'',status:String(r['상태']||''),signIn:String(r['Sign-in']||''),signOut:String(r['Sign-out']||''),memo:String(r['메모']||''),start:String(r['시작일']||''),end:String(r['종료일']||''),writer:String(r['작성자']||''),clReason:String(r['결석사유']||''),clReasonOrig:String(r['결석사유']||'')};}
+// 날짜별 여러 날 부재 정보 { 멤버ID: {status,start,end} } (조회 실패 = null)
+var _attExcl={};
+function attPeriodOf(iso,mid){
+  var ex=_attExcl[iso];if(!ex)return null;var x=ex[mid];
+  if(!x||!['travel','hospital','leave'].includes(x.status)||!x.start||x.start>=iso)return null;
+  return x;
+}
 async function loadAttFromSheets(iso,options) {
   options=options||{};
   if(_attWrites||Object.keys(_attMemoDrafts).length||(_attBulkBusy&&!options.bulk)||WriteGuard.editing())return false;
@@ -70,6 +77,8 @@ async function loadAttFromSheets(iso,options) {
       next[mid]=attRowToRec(r);
     });
     WriteGuard.adopt(res,function(){_attCache[iso]=next;allR[iso]=Object.assign({},next);_attReady[iso]=true;});
+    // 여러 날 부재(여행·입원·휴가)는 시작일에만 기록이 있으므로 기간 정보를 따로 불러옴
+    try{var ex=await loadAttendanceExclusions(iso);if(serial===_attLoadSerial)_attExcl[iso]=ex;}catch(e){if(serial===_attLoadSerial)_attExcl[iso]=null;console.warn('부재 기간 조회 실패:',e);}
     return true;
   }catch(e){console.warn('출결 로드 실패:',e);return false;}
   finally{if(serial===_attLoadSerial){_attLoading=false;renderAtt();updateDashNow();}}
@@ -82,12 +91,18 @@ function renderAtt() {
   let inC = 0, trC = 0, pC = 0;
 
   const html = list.map(m => {
-    const r = recs[m.id] || {}, s = r.status || '';
+    const r = recs[m.id] || {}, per = attPeriodOf(iso, m.id);
+    // 기간 부재 중이고 그날 따로 표시한 게 없으면 → 기간 상태로 표시 (출석 예정 아님)
+    const s = r.status || (per ? per.status : '');
+    const fromPeriod = !r.status && !!per;
+    const periodConflict = !!per && (r.status === 'in' || r.status === 'late');
     if (s === 'in' || s === 'late') inC++;
     if (s === 'travel') trC++;
     if (!s) pC++;
     let ds = '';
-    if (r.start && ['travel', 'hospital', 'leave'].includes(s))
+    if (fromPeriod)
+      ds = ' (' + per.start.slice(5) + (per.end ? ' ~ ' + per.end.slice(5) : ' ~') + ') 기간';
+    else if (r.start && ['travel', 'hospital', 'leave'].includes(s))
       ds = ' (' + r.start.slice(5) + (r.end ? ' ~ ' + r.end.slice(5) : ' ~') + ')';
     const etag   = r.editedAt ? '<span class="etag">수정됨</span>' : '';
     const sigStr = (r.signIn || r.signOut)
@@ -102,6 +117,7 @@ function renderAtt() {
           <div class="att-name">${m.kr}${etag}${pendingTag}</div>
           <div class="att-id">${m.medicaid} ${insBadge(m.ins || 'Anthem_MLTC')} ${statusBadge(m)}</div>
           ${sigStr}
+          ${periodConflict ? `<div style="font-size:11px;color:#C0392B;margin-top:3px">⚠️ ${_ATT_EXCL_LABEL[per.status]||per.status} 기간(${per.start.slice(5)}~${per.end?per.end.slice(5):''}) 중인데 출석으로 표시됨 — 안 왔으면 <button class="btn-sm" onclick="qRevertToPeriod('${iso}','${m.id}')">기간 부재로 되돌리기</button>, 왔으면 부재 탭에서 종료일을 고치세요</div>` : ''}
         </div>
         <div>${badgeHTML(s)}${ds ? `<div style="font-size:10px;color:#8E8E93;margin-top:2px">${ds}</div>` : ''}</div>
       </div>
@@ -154,7 +170,8 @@ function renderAttBulkResult(){
 async function runAttendanceBulk(retry){
   if(_attBulkBusy||_attWrites||_attLoading||Object.keys(_attMemoDrafts).length||WriteGuard.editing()){alert('진행 중인 저장이나 편집을 먼저 완료해주세요.');return;}
   const iso=toISO(curDate),previous=_attBulkResult;
-  var candidates=retry&&previous&&previous.iso===iso?previous.failed.map(function(x){return {id:x.id,kr:x.name};}):getList(iso).filter(function(m){return !(getRec(iso)[m.id]||{}).status;});
+  if(!_attExcl[iso]){alert('여행·입원·휴가 기간 정보를 불러오지 못해 일괄 확정을 할 수 없습니다. ↻ 출결 새로고침 후 다시 시도해주세요.');return;}
+  var candidates=retry&&previous&&previous.iso===iso?previous.failed.map(function(x){return {id:x.id,kr:x.name};}):getList(iso).filter(function(m){return !(getRec(iso)[m.id]||{}).status&&!attPeriodOf(iso,m.id);});
   if(!candidates.length){alert('확정할 대상이 없습니다.');return;}
   if(!confirm(candidates.length+'명의 최신 서버 상태를 확인하고 미확정인 사람만 출석으로 저장할까요?'))return;
   _attBulkBusy=true;
@@ -163,7 +180,8 @@ async function runAttendanceBulk(retry){
     if(!await loadAttFromSheets(iso,{bulk:true,quiet:true})){
       result.failed=candidates.map(function(m){return {id:m.id,name:m.kr,error:'서버 조회 실패 — 저장하지 않음'};});return;
     }
-    var pending=candidates.filter(function(m){return !(getRec(iso)[m.id]||{}).status;});
+    if(!_attExcl[iso]){result.failed=candidates.map(function(m){return {id:m.id,name:m.kr,error:'부재 기간 조회 실패 — 저장하지 않음'};});return;}
+    var pending=candidates.filter(function(m){return !(getRec(iso)[m.id]||{}).status&&!attPeriodOf(iso,m.id);});
     for(var start=0;start<pending.length;start+=50){
       var chunk=pending.slice(start,start+50),drafts=chunk.map(function(m){var r=Object.assign({},getRec(iso)[m.id]||{},{status:'in',updatedAt:now2()});return r;});/* 일괄 확정은 출석 표시만 (누른 시각을 도착 시간으로 넣지 않음) */
       _attWrites++;
@@ -201,6 +219,9 @@ async function qSet(iso, mid, st, options) {
 
   // 오늘 이미 출석(in/late) 상태면 재클릭 무시
   if (options.ensure&&prev)return true;
+  const per = attPeriodOf(iso, mid);
+  if (per && !prev && (st === 'in' || st === 'late') && !options.bulk &&
+      !confirm((_ATT_EXCL_LABEL[per.status]||per.status) + ' 기간(' + per.start + (per.end ? ' ~ ' + per.end : ' ~') + ') 중인 멤버입니다.\n실제로 왔다면 출석으로 표시하고, 부재 탭에서 기간 종료일도 고쳐주세요.\n\n출석으로 표시할까요?')) return false;
   if (!past && (prev === 'in' || prev === 'late') && st === prev) return true;
 
   let upd;
@@ -571,3 +592,11 @@ function saveToStorage() {}
 // ── CenterLight 결석 사유 목록 (CenterLight 일일 제출 화면에서 사용) ──
 var CL_ABSENCE_REASONS = ['Declined/Refused', 'Sick', 'Hospitalization', 'Vacation', 'Out of Area', 'Weather', 'Other [notes]'];
 function clDefaultReason(status) { return { hospital: 'Hospitalization', travel: 'Vacation', leave: 'Vacation' }[status] || ''; }
+
+// 기간 부재 중인데 그날 출석으로 잘못 표시된 경우 → 그날 표시를 지워 기간 상태로 되돌림
+async function qRevertToPeriod(iso, mid) {
+  const per = attPeriodOf(iso, mid), m = MEMBERS.find(x => x.id === mid);
+  if (!per) return;
+  if (!confirm((m ? m.kr + ' — ' : '') + iso + ' 출석 표시를 지우고 ' + (_ATT_EXCL_LABEL[per.status]||per.status) + ' 기간 상태로 되돌릴까요?')) return;
+  if (await saveAttToSheets(iso, mid, { status: '', signIn: '', signOut: '', clReason: '', updatedAt: now2() })) renderAtt();
+}
