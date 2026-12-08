@@ -31,7 +31,18 @@ async function generateBilling(){
       var st=((attData[dt]||{})[m0.id]||{}).status||'';
       // ★ 실제 출석(in) 또는 지각(late)만 청구
       if(st!=='in'&&st!=='late')return;
-      codes.forEach(function(c){_billData.push({member:m,date:dt,code:c.code,desc:c.desc,charge:c.charge,units:c.units,total:parseFloat((c.charge*c.units).toFixed(2))});});
+      // 교통: 그날 실제 운행 횟수 (차량 미이용 표시 반영 — 2·1·0회). 값이 없는 예전 기록은 양식 기본값(2회)
+      var rec=(attData[dt]||{})[m0.id]||{};
+      codes.forEach(function(c){
+        var units=c.units;
+        if(/^(A0100|A0110|A0120|A0130|T2003)$/.test(c.code)){
+          var tc=rec.transportCount;
+          if(tc!==''&&tc!=null&&!isNaN(Number(tc)))units=Math.min(Number(tc),c.units);
+          else if(rec.noRideAM||rec.noRidePM)units=Math.max(0,c.units-(rec.noRideAM?1:0)-(rec.noRidePM?1:0));
+          if(units<=0)return;
+        }
+        _billData.push({member:m,date:dt,code:c.code,desc:c.desc,charge:c.charge,units:units,total:parseFloat((c.charge*units).toFixed(2))});
+      });
     });
   });
   var mems=new Set(_billData.map(function(r){return r.member.id;}));

@@ -346,6 +346,7 @@ const SheetsAPI = {
         signIn:  r['Sign-in'] || '',
         signOut: r['Sign-out']|| '',
         sdcAuth:r['SDCAUTH']||'',transportAuth:r['교통AUTH']||'',transportCount:r['교통횟수']==null?'':r['교통횟수'],authWarning:r['AUTH확인']||'',
+        noRideAM:String(r['오전차량미이용']||'')==='Y',noRidePM:String(r['오후차량미이용']||'')==='Y',
         memo:    r['메모']    || '',
         start:   r['시작일']  || '',
         end:     r['종료일']  || '',

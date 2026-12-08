@@ -59,7 +59,7 @@ function goToday() {
 
 // ── Sheets에서 출결 로드 ──────────────────────────────────────
 // 출결 시트 한 줄 → 화면 기록
-function attRowToRec(r){return {sdcAuth:r['SDCAUTH']||'',transportAuth:r['교통AUTH']||'',transportCount:r['교통횟수']==null?'':r['교통횟수'],authWarning:r['AUTH확인']||'',status:String(r['상태']||''),signIn:String(r['Sign-in']||''),signOut:String(r['Sign-out']||''),memo:String(r['메모']||''),start:String(r['시작일']||''),end:String(r['종료일']||''),writer:String(r['작성자']||''),clReason:String(r['결석사유']||''),clReasonOrig:String(r['결석사유']||'')};}
+function attRowToRec(r){return {sdcAuth:r['SDCAUTH']||'',transportAuth:r['교통AUTH']||'',transportCount:r['교통횟수']==null?'':r['교통횟수'],authWarning:r['AUTH확인']||'',status:String(r['상태']||''),signIn:String(r['Sign-in']||''),signOut:String(r['Sign-out']||''),memo:String(r['메모']||''),start:String(r['시작일']||''),end:String(r['종료일']||''),writer:String(r['작성자']||''),clReason:String(r['결석사유']||''),clReasonOrig:String(r['결석사유']||''),noRideAM:String(r['오전차량미이용']||'')==='Y',noRidePM:String(r['오후차량미이용']||'')==='Y',noRideOrig:!!(r['오전차량미이용']||r['오후차량미이용'])};}
 // 날짜별 여러 날 부재 정보 { 멤버ID: {status,start,end} } (조회 실패 = null)
 var _attExcl={};
 function attPeriodOf(iso,mid){
@@ -133,6 +133,7 @@ function renderAtt() {
         <button class="abt ${s==='hospital' ?'s-hospital':''}" onclick="openAttModal('${iso}','${m.id}','hospital')">🏥입원</button>
         <button class="abt" onclick="openAttModal('${iso}','${m.id}',null)" style="color:#8E8E93">•••</button>
       </div>
+      ${(!future && (s==='in'||s==='late')) ? `<div style="display:flex;gap:6px;margin:2px 0"><button class="btn-sm" style="${r.noRideAM?'background:#FFF4E5;color:#8A4B00;border-color:#FFD8A8':''}" onclick="qNoRide('${iso}','${m.id}','am')" title="오전에 차량을 타지 않고 혼자/가족과 옴">🚶 오전 차량 미이용${r.noRideAM?' ✓':''}</button><button class="btn-sm" style="${r.noRidePM?'background:#FFF4E5;color:#8A4B00;border-color:#FFD8A8':''}" onclick="qNoRide('${iso}','${m.id}','pm')" title="오후에 차량을 타지 않고 혼자/가족과 감">🚶 오후 차량 미이용${r.noRidePM?' ✓':''}</button></div>` : ''}
       ${future ? '' : `<button class="btn-sm" onclick="wfRecordServices('${iso}','${m.id}')">AUTH / 교통 확인 · ${r.transportCount===''||r.transportCount==null?'횟수 미확인':r.transportCount+'회'}</button>
       <div style="color:#B35900;font-size:11px">${wfEsc(r.authWarning||(!r.sdcAuth&&['in','late'].includes(s)?'SDC AUTH 미연결':''))}</div>`}
       <textarea class="memo-f" rows="1" placeholder="메모..." oninput="qMemo('${iso}','${m.id}',this.value)">${String(Object.prototype.hasOwnProperty.call(_attMemoDrafts,iso+'|'+m.id)?_attMemoDrafts[iso+'|'+m.id]:(r.memo||'')).replace(/</g, '&lt;')}</textarea>
@@ -298,6 +299,8 @@ function attendanceWriteBody(iso,mid,r){
   };
   // CenterLight 결석 사유: 값이 있거나 예전에 값이 있었을 때만 보냄 (지울 때도 반영)
   if (r.clReason || r.clReasonOrig) body.data['결석사유'] = r.clReason || '';
+  // 차량 미이용 (혼자/가족): 값이 있거나 예전에 있었을 때만 보냄
+  if (r.noRideAM || r.noRidePM || r.noRideOrig) { body.data['오전차량미이용'] = r.noRideAM ? 'Y' : ''; body.data['오후차량미이용'] = r.noRidePM ? 'Y' : ''; }
   return body;
 }
 async function saveAttToSheets(iso, mid, r, options) {
@@ -611,4 +614,17 @@ async function qRevertToPeriod(iso, mid) {
   if (!per) return;
   if (!confirm((m ? m.kr + ' — ' : '') + iso + ' 출석 표시를 지우고 ' + (_ATT_EXCL_LABEL[per.status]||per.status) + ' 기간 상태로 되돌릴까요?')) return;
   if (await saveAttToSheets(iso, mid, { status: '', signIn: '', signOut: '', clReason: '', updatedAt: now2() })) renderAtt();
+}
+
+// 차량 미이용(혼자/가족) 표시 → 그날 교통 횟수 자동 (둘 다 이용 2회 · 하나 1회 · 둘 다 미이용 0회)
+function attTripsFor(r){ return 2 - (r && r.noRideAM ? 1 : 0) - (r && r.noRidePM ? 1 : 0); }
+async function attSetNoRide(iso, mid, am, pm) {
+  const r = getRec(iso)[mid] || {};
+  return saveAttToSheets(iso, mid, { noRideAM: !!am, noRidePM: !!pm, transportCount: attTripsFor({ noRideAM: am, noRidePM: pm }), updatedAt: now2() }, { quiet: true });
+}
+async function qNoRide(iso, mid, which) {
+  const r = getRec(iso)[mid] || {};
+  const am = which === 'am' ? !r.noRideAM : !!r.noRideAM, pm = which === 'pm' ? !r.noRidePM : !!r.noRidePM;
+  if (await attSetNoRide(iso, mid, am, pm)) renderAtt();
+  else alert('저장하지 못했습니다. 잠시 후 다시 시도해주세요.');
 }
