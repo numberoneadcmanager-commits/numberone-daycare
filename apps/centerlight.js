@@ -12,7 +12,8 @@ var CL_MEALS = ['Breakfast Only','Lunch Only','Breakfast and Lunch','No Meals'];
 var CL_REASON_FOR_VISIT = 'Social Adult Day Care';
 
 function clEsc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-function clIsCLMember(mid){var m=MEMBERS.find(function(x){return x.id===String(mid);});return !!(m&&m.ins==='CLP');}
+// 그 날짜 기준 CenterLight 멤버인지 (보험 변경 이력 반영). 날짜가 없으면 오늘 기준
+function clIsCLMember(mid,iso){var m=MEMBERS.find(function(x){return x.id===String(mid);});if(!m)return false;var s=(iso&&/^\d{4}-\d{2}-\d{2}$/.test(iso)&&typeof memberOn==='function')?memberOn(m,iso):m;return s.ins==='CLP';}
 function clUSDate(iso){var p=String(iso||'').split('-');return p.length===3?p[1]+'/'+p[2]+'/'+p[0]:iso;}
 function clDayName(iso){return new Date(iso+'T00:00:00').toLocaleDateString('en-US',{weekday:'long'});}
 function clTime12(hhmm){var t=normTime(hhmm);if(!t)return '';var h=+t.slice(0,2),m=t.slice(3);return (h%12||12)+':'+m+' '+(h<12?'AM':'PM');}
@@ -231,7 +232,8 @@ async function clGather(iso){
       CL_STATE.runs.push({id:String(t['ID']||(t['방향']+'_'+t['차량'])),dir:t['방향']==='하원'?'out':'in',label:(vi.label||t['차량']||'')+(vi.driver?' ('+vi.driver+')':''),mids:ids});
     });
   }catch(e){CL_STATE.runsError=e.message||String(e);}
-  MEMBERS.filter(function(m){return m.ins==='CLP';}).forEach(function(m){
+  // 그 날짜 기준 멤버 정보 (보험사·CenterLight ID·요일 변경 이력 반영)
+  MEMBERS.map(function(m){return typeof memberOn==='function'?memberOn(m,iso):m;}).filter(function(m){return m.ins==='CLP';}).forEach(function(m){
     var r=recs[m.id]||{},st=r.status||(excl[m.id]&&excl[m.id].status)||'',fromExcl=!r.status&&!!st;
     if(!st&&!scheduledOn(m,iso))return;
     var nm=clNames(m),ex=fromExcl?excl[m.id]:null;
@@ -338,7 +340,7 @@ function clRenderPreview(){
         +'<td><input value="'+clEsc(r.notes)+'" placeholder="English" onchange="clDayChanged('+i+',\'notes\',this.value)" style="font-size:12px;width:120px"></td>'
         +'<td style="color:#C0392B;font-size:11px">'+clEsc(r.problems.join(' · '))+'</td></tr>';
     }).join('')+'</tbody></table></div>':'<div class="empty-msg">이 날짜에 출석 예정이거나 기록이 있는 CenterLight 멤버가 없습니다.</div>';
-  var inc=(typeof incidents!=='undefined'?incidents:[]).filter(function(x){return String(x['날짜']||'').slice(0,10)===S.iso&&clIsCLMember(x['멤버ID']);});
+  var inc=(typeof incidents!=='undefined'?incidents:[]).filter(function(x){return String(x['날짜']||'').slice(0,10)===S.iso&&clIsCLMember(x['멤버ID'],S.iso);});
   b.innerHTML=infoHTML+warn+actBar+clRunsHTML()
     +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 10px"><div class="sbox" style="min-width:140px"><div class="sv c-green">'+S.totalOnSite+'</div><div class="sl">모든 보험 출석 인원 (S칸·Occupancy)</div></div><div class="sbox" style="min-width:160px"><div class="sv c-blue">'+(S.clIn||0)+' <span style="font-size:15px;color:#8E8E93">/ 결석 '+(S.clOut||0)+'</span></div><div class="sl">CenterLight 출석 / 결석 (명단 '+S.rows.length+'명)</div></div><div class="sbox" style="min-width:140px"><div class="sv '+(probs?'c-red':'c-green')+'">'+probs+'</div><div class="sl">확인 필요한 줄</div></div></div>'
     +table
@@ -497,8 +499,9 @@ async function clExportOccupancy(){
 async function clDownloadIncident(id){
   var inc=(typeof incidents!=='undefined'?incidents:[]).find(function(x){return String(x['ID'])===String(id);});
   if(!inc){alert('사고 기록을 찾지 못했습니다. 새로고침 후 다시 시도해주세요.');return;}
-  var m=MEMBERS.find(function(x){return x.id===String(inc['멤버ID']);});
-  if(!m||m.ins!=='CLP'){alert('CenterLight 멤버 사고가 아닙니다.');return;}
+  var iso0=String(inc['날짜']||'').slice(0,10),m0=MEMBERS.find(function(x){return x.id===String(inc['멤버ID']);});
+  var m=m0&&typeof memberOn==='function'&&/^\d{4}-\d{2}-\d{2}$/.test(iso0)?memberOn(m0,iso0):m0;
+  if(!m||m.ins!=='CLP'){alert('사고 날짜 기준으로 CenterLight 멤버가 아닙니다.');return;}
   try{if(!CL_INFO)await clLoadInfo();}catch(e){alert('센터 정보를 불러오지 못했습니다: '+e.message);return;}
   if(clInfoMissing().length){alert('CenterLight 일일 제출 화면(출석 탭)에서 센터 정보를 먼저 저장해주세요.');return;}
   var I=CL_INFO,nm=clNames(m),type=clIncidentType(inc['유형']),site=inc['CL사이트']||'',fu=inc['후속조치']||'',msgs=[];

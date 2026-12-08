@@ -405,6 +405,7 @@ const SheetsAPI = {
       '케어매니저': entry.careManager || '',
       'PDF링크':    entry.pdfLink || '',
       '메모':       entry.note || '',
+      '대체원본ID': entry.replacesId || '',
     };
     if (isEdit) return this.update('auth', entry.id, data);
     return this.append('auth', data);
@@ -438,6 +439,7 @@ const SheetsAPI = {
         careManager: String(r['케어매니저'] || ''),
         pdfLink:     String(r['PDF링크'] || ''),
         note:        String(r['메모'] || ''),
+        replacesId:  String(r['대체원본ID'] || ''),
       };
     }),res);
   },
@@ -474,15 +476,17 @@ const SheetsAPI = {
   // ══════════════════════════════════════════════════════════
 
   async loadAll() {
-    const [iR, aR, cR, authR, vR, coR] = await Promise.all([
+    const [iR, aR, cR, authR, vR, coR, mhR] = await Promise.all([
       this.read('incident'),
       this.read('activity'),
       this.read('caselog'),
       this.loadAuth(),
       this.read('visitor'),
       this.read('council'),
+      this.read('멤버이력').catch(function(){ return { ok: false }; }),
     ]);
     return WriteGuard.track({
+      memberHistory: mhR && mhR.ok ? (mhR.data || []) : null,
       incidents:  iR.ok ? (iR.data  || []) : [],
       activities: aR.ok ? (aR.data  || []) : [],
       cases:      cR.ok ? (cR.data  || []) : [],

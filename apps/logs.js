@@ -51,7 +51,7 @@ function renderIncidents() {
         <div class="log-footer">
           <span class="log-meta">목격자: ${inc['목격자'] || '—'} · ${inc['작성자'] || '—'}</span>
           <div class="log-actions">
-            ${(typeof clIsCLMember==='function'&&clIsCLMember(inc['멤버ID'])) ? `<button class="btn-sm" style="color:#0C447C" onclick="clDownloadIncident('${inc['ID']}')">CenterLight 양식</button>` : ''}
+            ${(typeof clIsCLMember==='function'&&clIsCLMember(inc['멤버ID'],String(inc['날짜']||'').slice(0,10))) ? `<button class="btn-sm" style="color:#0C447C" onclick="clDownloadIncident('${inc['ID']}')">CenterLight 양식</button>` : ''}
             <button class="btn-sm" onclick="editLog('incident','${inc['ID']}')">수정</button>
             <button class="btn-danger" onclick="delLog('incident','${inc['ID']}')">삭제</button>
           </div>
@@ -90,14 +90,16 @@ async function saveIncident() {
     'DOH보고': gv('inc-doh'), '작성자': gv('inc-writer'), '작성시각': new Date().toLocaleString('ko-KR'),
     '후속조치': gv('inc-followup'), 'CL사이트': gv('inc-clsite'),
   };
-  if (mem.ins === 'CLP' && (!data['후속조치'] || !data['CL사이트']) && !confirm('CenterLight 멤버입니다. 후속 조치 필요 여부와 Primary Site가 비어 있으면 CenterLight 양식에 빈칸이 생깁니다. 그래도 저장할까요?')) return;
+  // 사고 날짜 기준 보험사 (보험 변경 이력 반영)
+  const memOn = (mid && typeof memberOn === 'function' && /^\d{4}-\d{2}-\d{2}$/.test(data['날짜'])) ? memberOn(mem, data['날짜']) : mem;
+  if (memOn.ins === 'CLP' && (!data['후속조치'] || !data['CL사이트']) && !confirm('CenterLight 멤버입니다. 후속 조치 필요 여부와 Primary Site가 비어 있으면 CenterLight 양식에 빈칸이 생깁니다. 그래도 저장할까요?')) return;
   if (!data['날짜'] || !data['설명']) { alert('날짜와 내용을 입력해주세요.'); return; }
   data['ID']=editId||('INC'+Date.now());
   try{await syncLog('incident',data);}catch(e){alert('❌ 저장 실패: '+e.message);return;}
   var idx=incidents.findIndex(x=>x['ID']===data['ID']);
   if(idx>=0)incidents[idx]={...incidents[idx],...data};else incidents.unshift(data);
   saveToStorage(); closeOv('ov-inc'); renderIncidents(); updateDashNow();
-  if (mem.ins === 'CLP' && typeof clIncidentReminder === 'function') clIncidentReminder();
+  if (memOn.ins === 'CLP' && typeof clIncidentReminder === 'function') clIncidentReminder();
 }
 
 // ── Activity ─────────────────────────────────────────────────
@@ -625,9 +627,10 @@ async function generateDispatchPlan() {
   catch(e){ statusEl.textContent='결석/부재 정보를 확인하지 못해 계획을 만들지 않았습니다: '+e.message; return; }
 
   var excluded = { absence: [], absent: [], disenrolled: [] };
-  var todayMembers = MEMBERS.filter(function(m) {
+  // 배차 날짜 기준 멤버 정보 (그날 요일·보험사·주소 — 변경 이력 반영)
+  var todayMembers = MEMBERS.map(function(m) { return typeof memberOn === 'function' ? memberOn(m, iso) : m; }).filter(function(m) {
     if (!dow || !(m.days || []).includes(dow)) return false;
-    if (m.status === 'disenrolled' && !isAttendanceTarget(m, iso)) { excluded.disenrolled.push(m); return false; }
+    if (!isAttendanceTarget(m, iso)) { if (m.status === 'disenrolled') excluded.disenrolled.push(m); return false; }
     if (!scheduledOn(m, iso)) return false;
     var x = excl[m.id];
     if (x) { (x.status === 'absent' ? excluded.absent : excluded.absence).push({ m: m, x: x }); return false; }
@@ -1242,7 +1245,13 @@ async function printTransportAudit(){
 }
 
 // 탑승 멤버 목록: ID 목록이 숫자로 깨진 예전 기록(예: 1.13e+35)은 이름 목록으로 멤버를 찾음
+// 배차 기록의 탑승자 — 그 배차 날짜 기준 멤버 정보(보험사·ID·주소 이력 반영)
 function trpRiders(t){
+  var list=_trpRidersRaw(t),d=trpISO(t&&t['날짜']);
+  if(typeof memberOn==='function'&&/^\d{4}-\d{2}-\d{2}$/.test(d))list.forEach(function(x){if(x.m)x.m=memberOn(x.m,d);});
+  return list;
+}
+function _trpRidersRaw(t){
   var rawIds=String(t['멤버ID목록']==null?'':t['멤버ID목록']).split(',').map(function(x){return x.trim();}).filter(Boolean);
   var names=String(t['멤버명단']||'').split(',').map(function(x){return x.trim();}).filter(Boolean);
   var idsOk=rawIds.length&&rawIds.every(function(x){return /^[A-Za-z0-9_-]+$/.test(x)&&!!findMemberByAnyId(x);})&&(!names.length||rawIds.length===names.length);

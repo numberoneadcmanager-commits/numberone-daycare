@@ -1,7 +1,9 @@
 // Operational checks use Sheets records, not inferred attendance or browser storage.
 function wfEsc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function wfISO(v){return String(v||'').slice(0,10);}
-function wfAuthCandidates(rows,mid,medicaid,day,type){return rows.filter(function(a){return [String(mid),String(medicaid||'')].includes(String(a['멤버ID']))&&a['서비스유형']===type&&a['시작일']&&a['종료일']&&wfISO(a['시작일'])<=day&&wfISO(a['종료일'])>=day&&!/hold|cancel/i.test(a['상태']||'');}).sort(function(a,b){return wfISO(b['시작일']).localeCompare(wfISO(a['시작일']))||String(a.ID).localeCompare(String(b.ID));});}
+// 변경 Auth(대체원본ID)가 그날 이미 시작됐으면 기존 Auth는 후보에서 뺌 — 새 Auth 우선, 기존 기록은 보관
+function wfAuthReplacedOn(rows,a,day){return rows.some(function(b){return String(b['대체원본ID']||'')===String(a['ID'])&&b['시작일']&&wfISO(b['시작일'])<=day&&!/hold|cancel/i.test(b['상태']||'');});}
+function wfAuthCandidates(rows,mid,medicaid,day,type){return rows.filter(function(a){if(wfAuthReplacedOn(rows,a,day))return false;return [String(mid),String(medicaid||'')].includes(String(a['멤버ID']))&&a['서비스유형']===type&&a['시작일']&&a['종료일']&&wfISO(a['시작일'])<=day&&wfISO(a['종료일'])>=day&&!/hold|cancel/i.test(a['상태']||'');}).sort(function(a,b){return wfISO(b['시작일']).localeCompare(wfISO(a['시작일']))||String(a.ID).localeCompare(String(b.ID));});}
 function wfUsage(rows,a,member){
   var days=new Set(),used=0,unassigned=new Set();
   rows.forEach(function(r){var day=wfISO(r['날짜']);if(![String(member.id),String(member.medicaid||'')].includes(String(r['멤버ID']))||day<wfISO(a.startDate)||day>wfISO(a.endDate))return;

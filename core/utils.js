@@ -99,6 +99,8 @@ function disenrollISO(m) {
 // 그 이전 날짜는 실제 서비스 기록(청구 근거)이므로 그대로 대상에 남긴다.
 // 디스엔롤 상태인데 날짜가 비어 있으면 항상 제외.
 function isAttendanceTarget(m, iso) {
+  // 등록 상태 이력이 있으면 그 날짜 기준으로 판단 (등록 예정·탈퇴 예정 포함)
+  if (m && typeof memberEnrolledOn === 'function' && typeof mhHas === 'function' && mhHas(m.id, 'enroll')) return memberEnrolledOn(m, iso);
   if (!m || m.status !== 'disenrolled') return true;
   var cut = disenrollISO(m);
   return !!cut && iso < cut;
@@ -121,9 +123,14 @@ function insBadge(ins) {
 }
 
 function statusBadge(m) {
+  // 예정된 변경(등록 예정·탈퇴 예정·요일/보험 변경 예정) 표시
+  var fut = typeof memberFutureChanges === 'function' ? memberFutureChanges(m) : [];
+  var futTxt = fut.length ? ' <span style="color:#0C447C;font-size:10px">📅 ' + fut.slice(0, 2).map(function (h) { return h.from.slice(5).replace('-', '/') + ' ' + (h.field === 'enroll' ? (h.value === 'active' ? '등록' : '탈퇴') : (MH_LABEL[h.field] || h.field) + ' 변경'); }).join(', ') + ' 예정</span>' : '';
+  if (m.status === 'pending')
+    return '<span class="s-disenrolled" style="color:#0C447C">&#9679; 등록 전</span>' + futTxt;
   if (!m.status || m.status === 'active')
-    return '<span class="s-active">&#9679; Active</span>';
-  return '<span class="s-disenrolled">&#9679; Disenrolled' + (m.disenrollDate ? ' ' + m.disenrollDate : '') + '</span>';
+    return '<span class="s-active">&#9679; Active</span>' + futTxt;
+  return '<span class="s-disenrolled">&#9679; Disenrolled' + (m.disenrollDate ? ' ' + m.disenrollDate : '') + '</span>' + futTxt;
 }
 
 // ── gv 헬퍼 (form 값 가져오기) ───────────────────────────────

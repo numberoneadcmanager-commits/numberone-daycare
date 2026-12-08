@@ -20,12 +20,15 @@ async function generateBilling(){
   }catch(e){alert('출결 데이터 로드 실패: '+e.message);return;}
 
   var codes=BILLING_CONFIG.codes[_billIns]||BILLING_CONFIG.codes['Anthem_MLTC'];
-  var tgtM=MEMBERS.filter(function(m){return m.ins===_billIns&&isActive(m);});
+  // 서비스 날짜 기준 보험사로 청구 (보험 변경 이력 반영) — 그날 그 보험이었던 날만, 그날의 보험 ID로
+  var tgtM=MEMBERS;
   _billData=[];
-  tgtM.forEach(function(m){
+  tgtM.forEach(function(m0){
     Object.keys(attData).forEach(function(dt){
       if(dt<_billFrom||dt>_billTo)return;
-      var st=((attData[dt]||{})[m.id]||{}).status||'';
+      var m=typeof memberOn==='function'?memberOn(m0,dt):m0;
+      if(m.ins!==_billIns)return;
+      var st=((attData[dt]||{})[m0.id]||{}).status||'';
       // ★ 실제 출석(in) 또는 지각(late)만 청구
       if(st!=='in'&&st!=='late')return;
       codes.forEach(function(c){_billData.push({member:m,date:dt,code:c.code,desc:c.desc,charge:c.charge,units:c.units,total:parseFloat((c.charge*c.units).toFixed(2))});});
@@ -333,9 +336,7 @@ async function generateAttSheets(insFilter) {
   try {
     var res = await apiGet({action:'read', sheet:'멤버'});
     if (res && res.ok && res.data) {
-      allMembers = res.data.filter(function(r){
-        return String(r['상태']||'active') === 'active' || !r['상태'];
-      }).map(function(r){
+      var raw = res.data.map(function(r){
         return {
           id:       String(r['ID']||''),
           kr:       String(r['한글이름']||''),
@@ -343,8 +344,24 @@ async function generateAttSheets(insFilter) {
           medicaid: String(r['Medicaid']||'').toUpperCase(),
           ins:      String(r['보험사']||'Anthem_MLTC'),
           days:     r['출석요일'] ? String(r['출석요일']).split(',').map(function(d){return d.trim();}).filter(Boolean) : [],
+          _status:  String(r['상태']||'active'),
         };
       }).filter(function(m){ return m.id && m.kr; });
+      // 그 달 기준 멤버 정보: 그 달에 하루라도 등록돼 있던 멤버를, 그 달의 보험사별로 (변경 이력 반영)
+      // 한 달 중간에 보험이 바뀐 멤버는 각 보험 출석부에 모두 들어감 (요일은 그 보험이었던 첫날 기준)
+      raw.forEach(function(r){
+        var mm = MEMBERS.find(function(x){ return String(x.id) === r.id; });
+        if (!mm || typeof memberOn !== 'function' || typeof isAttendanceTarget !== 'function') { if (r._status === 'active' || !r._status) allMembers.push(r); return; }
+        var seen = {};
+        for (var d = 1; d <= daysInMonth; d++) {
+          var iso = year + '-' + String(month).padStart(2,'0') + '-' + String(d).padStart(2,'0');
+          if (!isAttendanceTarget(mm, iso)) continue;
+          var s = memberOn(mm, iso);
+          if (seen[s.ins]) continue;
+          seen[s.ins] = 1;
+          allMembers.push(Object.assign({}, r, { ins: s.ins, days: s.days || [], medicaid: r.medicaid }));
+        }
+      });
     }
   } catch(e) {
     alert('멤버 데이터 로드 실패: ' + e.message); return;

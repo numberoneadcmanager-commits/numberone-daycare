@@ -48,12 +48,33 @@ function authCurrentReplacement(a,rows,day) {
     return (!status||status==='active')&&from&&to&&from>start&&from<=day&&to>=day;
   }).sort(function(x,y){return authReplacementDate(y.startDate).localeCompare(authReplacementDate(x.startDate));})[0]||null;
 }
+// 보험사가 변경해서 다시 보낸 Auth 연결 ('대체원본ID') — 새 Auth가 시작일부터 우선, 기존 Auth는 그대로 보관
+function authReplacedBy(a){
+  if(!a||!a.id)return null;
+  return AUTH_LIST.filter(function(x){return x.replacesId&&String(x.replacesId)===String(a.id)&&!/hold|cancel/i.test(x.status||'');})
+    .sort(function(x,y){return authReplacementDate(x.startDate).localeCompare(authReplacementDate(y.startDate));})[0]||null;
+}
+function authReplacesOf(a){return a&&a.replacesId?AUTH_LIST.find(function(x){return String(x.id)===String(a.replacesId);})||null:null;}
+function _authMD(d){d=_cleanAuthDate(d);return d?d.slice(5).replace('-','/'):'';}
 function authDisplayStatus(a) {
+  var by=authReplacedBy(a),today=new Date().toLocaleDateString('sv-SE');
+  if(by&&authReplacementDate(by.startDate)&&authReplacementDate(by.startDate)<=today)return 'replaced';
   var status=authStatus(a.endDate,a.status);
   return status==='expired'&&authCurrentReplacement(a,AUTH_LIST)?'replaced':status;
 }
 function authStatusBadge(a) {
-  var s    = authDisplayStatus(a);
+  var by=authReplacedBy(a),src=authReplacesOf(a),extra='';
+  if(src)extra+=' <span class="badge" style="background:#E6F1FB;color:#0C447C">🔄 변경 Auth (기존 #'+(src.authNo||'')+' 대체)</span>';
+  else if(a.replacesId)extra+=' <span class="badge" style="background:#E6F1FB;color:#0C447C">🔄 변경 Auth</span>';
+  if(by){
+    var future=authReplacementDate(by.startDate)>new Date().toLocaleDateString('sv-SE');
+    return '<span class="badge" style="background:#F1F4F8;color:#617087">🔄 '+(future?'변경 Auth 예정':'새 Auth로 대체됨')+' (#'+(by.authNo||'')+', '+_authMD(by.startDate)+'~) · 기존 기록 보관</span>'+(future?' '+_authStatusBadgeBase(a):'')+extra;
+  }
+  return _authStatusBadgeBase(a)+extra;
+}
+function _authStatusBadgeBase(a) {
+  var s    = authStatus(a.endDate,a.status);
+  if (s === 'expired' && authCurrentReplacement(a,AUTH_LIST)) s = 'replaced';
   var cleanEnd = _cleanAuthDate(a.endDate);
   var diff = Math.floor((new Date(cleanEnd+'T00:00:00') - new Date().setHours(0,0,0,0)) / 86400000);
   if (s === 'replaced') return '<span class="badge" style="background:#F1F4F8;color:#617087">새 AUTH로 대체됨 · 이전 이력</span>';
@@ -215,6 +236,7 @@ function openAuthModal(id) {
   });
   resetMSel('auth');
   var oldSel = document.getElementById('auth-member-selected'); if (oldSel) oldSel.style.display = 'none';
+  var rep = document.getElementById('auth-replaces'); if (rep) { rep.innerHTML = '<option value="">— 해당 없음 (새 Auth) —</option>'; rep.value = ''; }
 
   if (id) {
     var a = AUTH_LIST.find(function(x){ return x.id === id; });
@@ -233,6 +255,7 @@ function openAuthModal(id) {
       document.getElementById('auth-diag-code').value     = a.diagCode || '';
       document.getElementById('auth-note').value          = a.note || '';
       document.getElementById('auth-pdf-link').value      = a.pdfLink || '';
+      authFillReplaces(a.memberId, a.id, a.replacesId || '');
       if (a.pdfLink) document.getElementById('auth-pdf-status').textContent = '✅ PDF 첨부됨';
       ['Mon','Tue','Wed','Thu','Fri','Sat'].forEach(function(d){
         var el = document.getElementById('auth-day-'+d.toLowerCase());
@@ -470,8 +493,19 @@ async function saveAuth() {
     diagCode:    gv('auth-diag-code').toUpperCase(),
     pdfLink:     gv('auth-pdf-link'),
     note:        gv('auth-note'),
+    replacesId:  gv('auth-replaces'),
     updatedAt:   new Date().toISOString(),
   };
+  if (entry.replacesId && String(entry.replacesId) === String(entry.id)) entry.replacesId = '';
+  // 같은 멤버에게 같은 Auth 번호가 이미 있으면: 보험사 변경인지 오타 수정인지 확인
+  if (!editId && !entry.replacesId) {
+    var normNo = function (v) { return String(v || '').replace(/\s+/g, '').toUpperCase(); };
+    var same = AUTH_LIST.find(function (x) { return String(x.memberId) === String(memberId) && normNo(x.authNo) === normNo(authNo); });
+    if (same) {
+      if (!confirm('같은 Auth# (' + authNo + ')가 이미 있습니다: ' + (same.startDate || '') + ' ~ ' + (same.endDate || '') + '\n\n보험사가 변경해서 다시 보낸 Auth인가요?\n\n확인 = 기존 Auth는 그대로 보관하고 "변경 Auth"로 새로 저장 (새 Auth가 시작일부터 우선)\n취소 = 저장하지 않음 (단순 오타라면 기존 Auth의 수정 버튼으로 고치세요)')) return;
+      entry.replacesId = same.id;
+    }
+  }
 
   try{await SheetsAPI.saveAuth(entry,!!editId);}
   catch(e){alert('❌ AUTH 저장 실패: '+e.message);return;}
@@ -604,4 +638,16 @@ async function calcAuthUsage(authId, btn) {
     alert('출결 데이터 로드 실패: ' + e.message);
     if (btn) { btn.textContent = '📊 사용량'; btn.disabled = false; }
   }
+}
+
+// 변경 Auth: 같은 멤버의 기존 Auth 목록 (자기 자신 제외)
+function authFillReplaces(memberId, selfId, current) {
+  var sel = document.getElementById('auth-replaces'); if (!sel) return;
+  var mid = memberId || (typeof getMSel === 'function' ? getMSel('auth') : '');
+  var list = AUTH_LIST.filter(function (x) { return mid && String(x.memberId) === String(mid) && String(x.id) !== String(selfId || ''); })
+    .sort(function (a, b) { return String(b.startDate || '').localeCompare(String(a.startDate || '')); });
+  sel.innerHTML = '<option value="">— 해당 없음 (새 Auth) —</option>' + list.map(function (x) {
+    return '<option value="' + String(x.id).replace(/"/g, '&quot;') + '">#' + (x.authNo || '') + ' · ' + (x.serviceType || '') + ' · ' + (x.startDate || '') + ' ~ ' + (x.endDate || '') + '</option>';
+  }).join('');
+  sel.value = current || '';
 }

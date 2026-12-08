@@ -13,7 +13,8 @@ function getList(iso) {
   const q   = ((document.getElementById('asearch') || {}).value || '').trim().toLowerCase();
   const dow = dowKey(iso);
   // 한글 이름 · 영문 이름 · Medicaid 번호로 검색
-  return MEMBERS.filter(m => m.days.includes(dow) && isAttendanceTarget(m, iso) && (!q
+  // 그 날짜 기준 출석 요일 (요일 변경 이력 반영)
+  return MEMBERS.filter(m => (typeof memberOn === 'function' ? memberOn(m, iso) : m).days.includes(dow) && isAttendanceTarget(m, iso) && (!q
     || String(m.kr || '').toLowerCase().includes(q) || String(m.en || '').toLowerCase().includes(q) || String(m.medicaid || '').toLowerCase().includes(q)));
 }
 
@@ -28,19 +29,22 @@ function setRec(iso, mid, data) {
 }
 
 // ── 날짜 네비게이션 ───────────────────────────────────────────
+// 출석 탭은 오늘부터 7일 앞까지 미리 볼 수 있음 (출석 예정 확인·결석/여행 미리 입력)
+const ATT_FUTURE_DAYS = 7;
+function attMaxISO() { const d = new Date(todayISO + 'T00:00:00'); d.setDate(d.getDate() + ATT_FUTURE_DAYS); return toISO(d); }
 function updateDN() {
   const iso = toISO(curDate);
   document.getElementById('att-date-main').textContent = fmtD(iso);
   const sub = document.getElementById('att-date-sub');
-  sub.textContent = iso === todayISO ? '오늘' : iso < todayISO ? '📝 과거 기록 수정 가능' : '';
-  document.getElementById('btn-nd').disabled = iso >= todayISO;
+  sub.textContent = iso === todayISO ? '오늘' : iso < todayISO ? '📝 과거 기록 수정 가능' : '📅 출석 예정 (미리보기)';
+  document.getElementById('btn-nd').disabled = iso >= attMaxISO();
 }
 
 function moveDate(d) {
   if(_attBulkBusy||_attWrites||Object.keys(_attMemoDrafts).length){alert('출결 저장이 끝난 후 날짜를 이동해주세요.');return;}
   const nd = new Date(curDate);
   nd.setDate(nd.getDate() + d);
-  if (toISO(nd) > todayISO) return;
+  if (toISO(nd) > attMaxISO()) return;
   curDate = nd;
   updateDN();
   loadAttFromSheets(toISO(curDate));
@@ -87,7 +91,7 @@ async function loadAttFromSheets(iso,options) {
 // ── 출결 렌더링 ───────────────────────────────────────────────
 function renderAtt() {
   updateDN();
-  const iso  = toISO(curDate), list = getList(iso), recs = getRec(iso), past = iso < todayISO;
+  const iso  = toISO(curDate), list = getList(iso), recs = getRec(iso), past = iso < todayISO, future = iso > todayISO;
   let inC = 0, trC = 0, pC = 0;
 
   const html = list.map(m => {
@@ -109,7 +113,7 @@ function renderAtt() {
       ? `<div style="font-size:10px;color:#34C759;margin-top:2px">🕐 ${normTime(r.signIn) || r.signIn || '—'} ~ 🕔 ${normTime(r.signOut) || r.signOut || '—'}</div>`
       : '';
     // 아직 상태 표시 안 한 사람 = 기본 출석 예정 (종이 출석부가 원본, 이 앱은 예외만 빠르게 표시)
-    const pendingTag = !s ? '<span style="font-size:9px;color:#8E8E93;background:#F2F2F7;border-radius:8px;padding:1px 6px;margin-left:4px">기본출석 예정</span>' : '';
+    const pendingTag = !s ? '<span style="font-size:9px;color:#8E8E93;background:#F2F2F7;border-radius:8px;padding:1px 6px;margin-left:4px">' + (future ? '출석 예정' : '기본출석 예정') + '</span>' : '';
     return `<div class="att-row ${isActive(m) ? '' : 'disenrolled-row'} ${!s ? 'att-row-pending' : ''}">
       <div class="att-top">
         <div class="av av-sm" style="background:${m.avBg};color:${m.avColor}">${m.kr[0]}</div>
@@ -122,15 +126,15 @@ function renderAtt() {
         <div>${badgeHTML(s)}${ds ? `<div style="font-size:10px;color:#8E8E93;margin-top:2px">${ds}</div>` : ''}</div>
       </div>
       <div class="att-btns">
-        <button class="abt ${s==='in'       ?'s-in'      :''}" onclick="qSet('${iso}','${m.id}','in')">✅출석</button>
-        <button class="abt ${s==='late'     ?'s-late'    :''}" onclick="qSet('${iso}','${m.id}','late')">⏰지각</button>
+        ${future ? '' : `<button class="abt ${s==='in'       ?'s-in'      :''}" onclick="qSet('${iso}','${m.id}','in')">✅출석</button>
+        <button class="abt ${s==='late'     ?'s-late'    :''}" onclick="qSet('${iso}','${m.id}','late')">⏰지각</button>`}
         <button class="abt ${s==='absent'   ?'s-absent'  :''}" onclick="qSet('${iso}','${m.id}','absent')">❌결석</button>
         <button class="abt ${s==='travel'   ?'s-travel'  :''}" onclick="openAttModal('${iso}','${m.id}','travel')">✈️여행</button>
         <button class="abt ${s==='hospital' ?'s-hospital':''}" onclick="openAttModal('${iso}','${m.id}','hospital')">🏥입원</button>
         <button class="abt" onclick="openAttModal('${iso}','${m.id}',null)" style="color:#8E8E93">•••</button>
       </div>
-      <button class="btn-sm" onclick="wfRecordServices('${iso}','${m.id}')">AUTH / 교통 확인 · ${r.transportCount===''||r.transportCount==null?'횟수 미확인':r.transportCount+'회'}</button>
-      <div style="color:#B35900;font-size:11px">${wfEsc(r.authWarning||(!r.sdcAuth&&['in','late'].includes(s)?'SDC AUTH 미연결':''))}</div>
+      ${future ? '' : `<button class="btn-sm" onclick="wfRecordServices('${iso}','${m.id}')">AUTH / 교통 확인 · ${r.transportCount===''||r.transportCount==null?'횟수 미확인':r.transportCount+'회'}</button>
+      <div style="color:#B35900;font-size:11px">${wfEsc(r.authWarning||(!r.sdcAuth&&['in','late'].includes(s)?'SDC AUTH 미연결':''))}</div>`}
       <textarea class="memo-f" rows="1" placeholder="메모..." oninput="qMemo('${iso}','${m.id}',this.value)">${String(Object.prototype.hasOwnProperty.call(_attMemoDrafts,iso+'|'+m.id)?_attMemoDrafts[iso+'|'+m.id]:(r.memo||'')).replace(/</g, '&lt;')}</textarea>
       ${Object.prototype.hasOwnProperty.call(_attMemoDrafts,iso+'|'+m.id)?`<button class="btn-sm" onclick="retryAttMemo('${iso}','${m.id}')">메모 저장 재시도</button><button class="btn-sm" onclick="discardAttMemo('${iso}','${m.id}')">미저장 메모 취소</button>`:''}
     </div>`;
@@ -145,12 +149,15 @@ function renderAtt() {
   const attIn  = document.getElementById('att-in');    if(attIn)    attIn.textContent    = inC;
   const attTr  = document.getElementById('att-travel'); if(attTr)   attTr.textContent    = trC;
   const attPnd = document.getElementById('att-pend');  if(attPnd)   attPnd.textContent   = pC;
-  const attTtl = document.getElementById('att-title'); if(attTtl)   attTtl.textContent   = (past?'📝 과거 수정 — ':'')+fmtD(iso)+' ('+list.length+'명)';
-  const dayCnt = document.getElementById('day-count'); if(dayCnt)   dayCnt.textContent   = '출석 '+inC+'명';
+  // 미리보기: 예정 인원 = 그날 명단 - 결석·여행·입원·휴가 (CenterLight 인원 따로)
+  const expected = list.filter(m => { const r = recs[m.id] || {}, per = attPeriodOf(iso, m.id); return !(r.status || (per ? per.status : '')); });
+  const expCL = expected.filter(m => (typeof memberOn === 'function' ? memberOn(m, iso) : m).ins === 'CLP').length;
+  const attTtl = document.getElementById('att-title'); if(attTtl)   attTtl.textContent   = future ? ('📅 출석 예정 — '+fmtD(iso)+' · 예정 '+expected.length+'명 (CenterLight '+expCL+'명) · 명단 '+list.length+'명') : (past?'📝 과거 수정 — ':'')+fmtD(iso)+' ('+list.length+'명)';
+  const dayCnt = document.getElementById('day-count'); if(dayCnt)   dayCnt.textContent   = future ? '예정 '+expected.length+'명' : '출석 '+inC+'명';
 
   // 일괄 확정 버튼 표시 여부 (미확정자 있을 때만)
   const bulkBtn = document.getElementById('att-bulk-confirm-btn');
-  if (bulkBtn) {bulkBtn.style.display=pC>0?'block':'none';bulkBtn.disabled=_attBulkBusy||_attLoading||!_attReady[iso];}
+  if (bulkBtn) {bulkBtn.style.display=pC>0&&!future?'block':'none';bulkBtn.disabled=_attBulkBusy||_attLoading||!_attReady[iso];}
   const bulkCount = document.getElementById('att-bulk-count');
   if (bulkCount) bulkCount.textContent = pC;
   renderAttBulkResult();
@@ -170,6 +177,7 @@ function renderAttBulkResult(){
 async function runAttendanceBulk(retry){
   if(_attBulkBusy||_attWrites||_attLoading||Object.keys(_attMemoDrafts).length||WriteGuard.editing()){alert('진행 중인 저장이나 편집을 먼저 완료해주세요.');return;}
   const iso=toISO(curDate),previous=_attBulkResult;
+  if(iso>todayISO){alert('아직 오지 않은 날짜는 일괄 출석 확정을 할 수 없습니다.');return;}
   if(!_attExcl[iso]){alert('여행·입원·휴가 기간 정보를 불러오지 못해 일괄 확정을 할 수 없습니다. ↻ 출결 새로고침 후 다시 시도해주세요.');return;}
   var candidates=retry&&previous&&previous.iso===iso?previous.failed.map(function(x){return {id:x.id,kr:x.name};}):getList(iso).filter(function(m){return !(getRec(iso)[m.id]||{}).status&&!attPeriodOf(iso,m.id);});
   if(!candidates.length){alert('확정할 대상이 없습니다.');return;}
@@ -219,6 +227,7 @@ async function qSet(iso, mid, st, options) {
 
   // 오늘 이미 출석(in/late) 상태면 재클릭 무시
   if (options.ensure&&prev)return true;
+  if (iso > todayISO && (st === 'in' || st === 'late')) { alert('아직 오지 않은 날짜는 출석·지각을 표시할 수 없습니다. 결석·여행·입원·휴가만 미리 입력할 수 있어요.'); return false; }
   const per = attPeriodOf(iso, mid);
   if (per && !prev && (st === 'in' || st === 'late') && !options.bulk &&
       !confirm((_ATT_EXCL_LABEL[per.status]||per.status) + ' 기간(' + per.start + (per.end ? ' ~ ' + per.end : ' ~') + ') 중인 멤버입니다.\n실제로 왔다면 출석으로 표시하고, 부재 탭에서 기간 종료일도 고쳐주세요.\n\n출석으로 표시할까요?')) return false;
@@ -353,6 +362,7 @@ function addChip(t) {
 
 async function saveAttModal() {
   if (!popId || !popDate) return;
+  if (popDate > todayISO && (mCurSt === 'in' || mCurSt === 'late')) { alert('아직 오지 않은 날짜는 출석·지각을 표시할 수 없습니다.'); return; }
   const past = popDate < todayISO, ex = (getRec(popDate)[popId]) || {};
   const data = {
     status:   mCurSt || '',
@@ -413,7 +423,9 @@ async function loadAttendanceExclusions(iso) {
 // 그 날짜 출석 예정 여부 (요일 + 디스엔롤 날짜 반영)
 function scheduledOn(m, iso) {
   const dow = dowKey(iso);
-  return (isActive(m) || m.status === 'disenrolled') && isAttendanceTarget(m, iso) && (m.days || []).includes(dow);
+  const s = typeof memberOn === 'function' ? memberOn(m, iso) : m;
+  const enrollHist = typeof mhHas === 'function' && mhHas(m.id, 'enroll');
+  return (enrollHist || isActive(m) || m.status === 'disenrolled') && isAttendanceTarget(m, iso) && (s.days || []).includes(dow);
 }
 const _ATT_EXCL_LABEL = { travel: '여행', hospital: '입원', leave: '휴가', absent: '결석' };
 

@@ -321,22 +321,23 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
 <script src="core/config.js?v=20261112mig1" defer></script>
 <script src="core/session.js?v=20261028sec1" defer></script>
 <script src="core/write_guard.js?v=20260930batch3" defer></script>
-<script src="core/api.js?v=20261028sec1" defer></script>
+<script src="core/api.js?v=20261208mh1" defer></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="core/state.js?v=20261028sec1" defer></script>
-<script src="core/utils.js?v=20261206cl1" defer></script>
+<script src="core/utils.js?v=20261208mh1" defer></script>
+<script src="core/history.js?v=20261208mh1" defer></script>
 <script src="data/members.js" defer></script>
 <script src="apps/dashboard.js?v=20260916design" defer></script>
-<script src="apps/attendance.js?v=20261207per1" defer></script>
-<script src="apps/members.js?v=20261008speed1" defer></script>
-<script src="apps/logs.js?v=20261207run1" defer></script>
+<script src="apps/attendance.js?v=20261208mh1" defer></script>
+<script src="apps/members.js?v=20261208mh1" defer></script>
+<script src="apps/logs.js?v=20261208mh1" defer></script>
 <script src="apps/centerlight_templates.js?v=20261206cl1" defer></script>
-<script src="apps/centerlight.js?v=20261207run1" defer></script>
-<script src="apps/auth.js?v=20261027pick1" defer></script>
+<script src="apps/centerlight.js?v=20261208mh1" defer></script>
+<script src="apps/auth.js?v=20261208mh1" defer></script>
 <script src="apps/visitor.js?v=20260921" defer></script>
-<script src="apps/billing.js?v=20261021sheet1" defer></script>
-<script src="apps/workflow.js?v=20260916design" defer></script>
-<script src="core/app.js?v=20261028sec1" defer></script>
+<script src="apps/billing.js?v=20261208mh1" defer></script>
+<script src="apps/workflow.js?v=20261208mh1" defer></script>
+<script src="core/app.js?v=20261208mh1" defer></script>
 <link rel="stylesheet" href="apps/dashboard.css?v=20260916design">
 <link rel="stylesheet" href="apps/council_tools.css?v=20260921">
 <script src="core/pdf-lib.min.js?v=1.17.1" defer></script>
@@ -1028,6 +1029,10 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
     <label style="display:flex;align-items:center;gap:12px;padding:13px 14px;border-radius:12px;border:1.5px solid #E5E5EA;cursor:pointer;background:#F9F9F9"><input type="radio" name="sm-status" id="sm-active" value="active" style="width:18px;height:18px;accent-color:#34C759"><div><div style="font-size:14px;font-weight:700;color:#1A7A3C">&#9679; Active</div><div style="font-size:11px;color:#8E8E93;margin-top:2px">현재 서비스 이용 중</div></div></label>
     <label style="display:flex;align-items:center;gap:12px;padding:13px 14px;border-radius:12px;border:1.5px solid #E5E5EA;cursor:pointer;background:#F9F9F9"><input type="radio" name="sm-status" id="sm-disenrolled" value="disenrolled" style="width:18px;height:18px;accent-color:#FF3B30"><div><div style="font-size:14px;font-weight:700;color:#C62828">&#9679; Disenrolled</div><div style="font-size:11px;color:#8E8E93;margin-top:2px">서비스 종료 / 타 센터로 이동</div></div></label>
   </div>
+  <div id="sm-start-wrap" style="margin-bottom:10px">
+    <div style="font-size:11px;font-weight:700;color:#3C3C43;margin-bottom:5px">등록(서비스 시작)일 — 등록 예정·다시 등록일 때 입력, 비우면 바꾸지 않음</div>
+    <input class="m-input" type="date" id="sm-start">
+  </div>
   <div id="sm-date-wrap" style="display:none;margin-bottom:10px">
     <div style="font-size:11px;font-weight:700;color:#3C3C43;margin-bottom:5px">Disenroll 날짜</div>
     <input class="m-input" type="date" id="sm-date" style="margin-bottom:10px">
@@ -1077,6 +1082,8 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
     <div id="me-hc-overlap-warn" style="display:none;font-size:11px;color:#FF3B30;background:#FFEBEE;border-radius:8px;padding:8px 10px;font-weight:600"></div>
   </div>
   <div style="margin-bottom:10px"><div class="fl" style="font-size:11px;margin-bottom:4px">📝 운영 메모</div><textarea class="m-input" id="me-memo" rows="3" placeholder="예: 6월 이사 예정, 보험 변경 예정..." style="min-height:60px;resize:none;font-family:inherit"></textarea></div>
+  <div id="me-start-wrap" style="display:none;margin-bottom:10px;background:#E1F5EE;border-radius:12px;padding:10px 12px"><div class="fl" style="font-size:11px;margin-bottom:4px">📅 등록일 (서비스 시작일)</div><input class="m-input" type="date" id="me-start"><div style="font-size:11px;color:#555;margin-top:4px">이 날짜부터 출석 명단·배차·예정 인원에 들어갑니다. 비우면 처음부터 등록된 것으로 봅니다.</div></div>
+  <div id="me-eff-wrap" style="margin-bottom:10px;background:#E6F1FB;border-radius:12px;padding:10px 12px"><div class="fl" style="font-size:11px;margin-bottom:4px">📅 변경 적용일 (출석 요일 · 보험사 · 보험 멤버 ID · 주소를 바꿀 때)</div><input class="m-input" type="date" id="me-eff"><div style="font-size:11px;color:#555;margin-top:4px">이 날짜부터 바뀐 값이 적용됩니다. 그 전 날짜의 기록은 예전 값을 그대로 씁니다. 미래 날짜면 그날 자동으로 적용됩니다.</div></div>
   <div class="modal-btns"><button class="mbt mbt-cancel" onclick="closeOv('ov-medit')">취소</button><button class="mbt mbt-save" onclick="saveMemberEdit()">저장</button></div>
 </div>
 <div class="ov" id="ov-staff-edit" onclick="closeOv('ov-staff-edit')"></div>
@@ -1231,6 +1238,13 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
   <div class="modal-input-wrap" style="margin-bottom:12px">
     <label>메모</label>
     <textarea class="m-textarea" id="auth-note" placeholder="Hold 사유, 변경 내용 등"></textarea>
+  </div>
+
+  <!-- 변경 Auth: 보험사가 기존 Auth를 바꿔 다시 보낸 경우 -->
+  <div class="modal-input-wrap" style="margin-bottom:12px">
+    <label>🔄 변경 Auth — 대체하는 기존 Auth (보험사가 바꿔서 다시 보낸 경우)</label>
+    <select class="m-select" id="auth-replaces" onfocus="authFillReplaces('', document.getElementById('auth-edit-id').value, this.value)"><option value="">— 해당 없음 (새 Auth) —</option></select>
+    <div style="font-size:11px;color:#8E8E93;margin-top:4px">고르면 기존 Auth는 그대로 보관되고, 이 Auth의 시작일부터 이 Auth가 우선 적용됩니다.</div>
   </div>
 
   <input type="hidden" id="auth-edit-id">

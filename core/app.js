@@ -159,6 +159,8 @@ async function loadAllData() {
     activities = all.activities;
     cases      = all.cases;
     if (Array.isArray(all.authList))    AUTH_LIST    = all.authList;
+    if (Array.isArray(all.memberHistory) && typeof mhSetAll === 'function') mhSetAll(all.memberHistory);
+    if (typeof memberHistApplyToday === 'function') { memberHistApplyToday(); setTimeout(function(){ try { memberHistSyncMatured(); } catch (e) {} }, 3000); }
     if (Array.isArray(all.visitorList)) VISITOR_LIST = all.visitorList;
     if (Array.isArray(all.councilList)) COUNCIL_LIST = all.councilList;
     renderIncidents(); renderActivities(); renderCases();
@@ -218,6 +220,8 @@ async function loadFromSheets() {
     activities = all.activities;
     cases      = all.cases;
     if (all.authList)    AUTH_LIST    = all.authList;
+    if (Array.isArray(all.memberHistory) && typeof mhSetAll === 'function') mhSetAll(all.memberHistory);
+    if (typeof memberHistApplyToday === 'function') { memberHistApplyToday(); setTimeout(function(){ try { memberHistSyncMatured(); } catch (e) {} }, 3000); }
     if (all.visitorList) VISITOR_LIST = all.visitorList;
     if (all.councilList) COUNCIL_LIST = all.councilList;
 

@@ -450,6 +450,8 @@ function openStatusModal(mid) {
   document.getElementById('sm-date-wrap').style.display = a ? 'none' : 'block';
   document.getElementById('sm-date').value = m.disenrollDate || '';
   document.getElementById('sm-note').value = m.disenrollNote || '';
+  document.getElementById('sm-start').value = '';
+  document.getElementById('sm-start-wrap').style.display = a ? 'block' : 'none';
   document.getElementById('ov-status').classList.add('open');
   document.getElementById('modal-ov-status').style.display = 'block';
 }
@@ -457,6 +459,8 @@ function openStatusModal(mid) {
 function toggleStatusRadio() {
   document.getElementById('sm-date-wrap').style.display =
     document.getElementById('sm-disenrolled').checked ? 'block' : 'none';
+  document.getElementById('sm-start-wrap').style.display =
+    document.getElementById('sm-disenrolled').checked ? 'none' : 'block';
 }
 
 async function saveStatus() {
@@ -467,11 +471,23 @@ async function saveStatus() {
     m.disenrollDate = document.getElementById('sm-date').value || '';
     m.disenrollNote = document.getElementById('sm-note').value || '';
   } else { m.status = 'active'; m.disenrollDate = ''; m.disenrollNote = ''; }
-  // ★ 멤버 전체 필드를 함께 저장 (상태만 보내면 나머지 컬럼이 빈 값으로 덮어써짐)
+  // ── 등록 상태 이력 (등록 예정·탈퇴 예정·다시 등록) ──
+  const wasEnrolled = typeof memberEnrolledOn === 'function' ? memberEnrolledOn(original, todayISO) : isActive(original);
+  const startDay = (document.getElementById('sm-start') || {}).value || '';
   try {
-    await SheetsAPI.saveMember(m);
+    if (typeof mhRecordEnroll === 'function') {
+      if (m.status === 'disenrolled' && m.disenrollDate && m.disenrollDate !== (typeof disenrollISO === 'function' ? disenrollISO(original) : original.disenrollDate)) await mhRecordEnroll(m.id, 'disenrolled', m.disenrollDate, m.disenrollNote || '');
+      else if (m.status === 'active' && (startDay || (!wasEnrolled && original.status === 'disenrolled'))) await mhRecordEnroll(m.id, 'active', startDay || todayISO, startDay > todayISO ? '등록 예정' : '등록');
+    }
+  } catch(e) { alert('❌ 등록 상태 이력 저장 실패: '+e.message); return; }
+  // ★ 멤버 전체 필드를 함께 저장 (상태만 보내면 나머지 컬럼이 빈 값으로 덮어써짐)
+  const toSave = Object.assign({}, m); delete toSave._base;
+  try {
+    await SheetsAPI.saveMember(toSave);
   } catch(e) { alert('❌ 상태 저장 실패: '+e.message); return; }
   Object.assign(original,m);
+  if (typeof memberHistResetBase === 'function') memberHistResetBase(original);
+  if (typeof memberHistApplyToday === 'function') memberHistApplyToday();
   WriteGuard.endEdit('ov-status');
   document.getElementById('ov-status').classList.remove('open');
   document.getElementById('modal-ov-status').style.display = 'none';
@@ -501,6 +517,8 @@ function openAddMember() {
   _hcEditSchedule = {};
   renderHcScheduleRows();
   updateHcWeeklyTotal();
+  document.getElementById('me-start-wrap').style.display = 'block'; document.getElementById('me-start').value = '';
+  document.getElementById('me-eff-wrap').style.display = 'none';
   openOv('ov-medit');
 }
 
@@ -549,6 +567,8 @@ function openMemberEdit(mid) {
   _hcEditSchedule = JSON.parse(JSON.stringify(m.hcSchedule || {}));
   renderHcScheduleRows();
   updateHcWeeklyTotal();
+  document.getElementById('me-start-wrap').style.display = 'none';
+  document.getElementById('me-eff-wrap').style.display = 'block'; document.getElementById('me-eff').value = todayISO;
 
   openOv('ov-medit');
 }
@@ -609,14 +629,52 @@ async function saveMemberEdit() {
   onHcTimeChange(); // 최신 입력값으로 _hcEditSchedule 갱신
   m.hcSchedule = JSON.parse(JSON.stringify(_hcEditSchedule));
 
+  // 주소가 바뀌면 예전 좌표는 지움 (배차 화면의 좌표 변환으로 새로 계산)
+  const orig = isNew ? null : MEMBERS.find(x => x.id === m.id);
+  if (orig && (orig.addr !== m.addr || orig.city !== m.city || orig.zip !== m.zip || orig.state !== m.state)) { m.lat = null; m.lng = null; }
+
+  // ── 변경 이력 (출석 요일·보험사·보험 ID·주소) — 적용일 기준 ──
+  let histNote = '';
+  if (!isNew && typeof mhRecordChanges === 'function') {
+    const eff = (document.getElementById('me-eff') || {}).value || todayISO;
+    const trackedChanged = ['days','ins','mltc','address'].filter(f => mhValueOf(orig, f) !== mhValueOf(m, f));
+    if (trackedChanged.length) {
+      const names = trackedChanged.map(f => MH_LABEL[f]).join(', ');
+      if (!confirm(names + ' 변경을 ' + eff + '부터 적용합니다.' + (eff > todayISO ? '\n(미래 날짜 — 그날 자동으로 적용되고, 그 전까지는 지금 값이 유지됩니다)' : eff < todayISO ? '\n(과거 날짜 — 그날 이후 기록에 새 값이 적용됩니다)' : '') + '\n\n저장할까요?')) return;
+      try { await mhRecordChanges(orig, m, eff); }
+      catch (e) { alert('❌ 변경 이력 저장 실패: ' + e.message + '\n멤버 정보는 저장하지 않았습니다.'); return; }
+      // 멤버 시트에는 "오늘 기준 값"을 저장 (미래 적용 변경은 그날 자동 반영)
+      if (eff > todayISO) {
+        trackedChanged.forEach(f => {
+          if (f === 'days') m.days = orig.days.slice(); else if (f === 'ins') m.ins = orig.ins; else if (f === 'mltc') m.mltc = orig.mltc;
+          else if (f === 'address') { m.addr = orig.addr; m.city = orig.city; m.state = orig.state; m.zip = orig.zip; m.lat = orig.lat; m.lng = orig.lng; }
+        });
+        histNote = '\n📅 ' + names + ' 변경은 ' + eff + '부터 자동 적용됩니다.';
+      } else histNote = '\n📅 ' + names + ' 변경 이력 저장 (' + eff + '부터)';
+    }
+  }
+
   // ★ SheetsAPI.saveMember()로 통일 — 전체 필드를 한번에 정확히 저장
+  const toSave = Object.assign({}, m); delete toSave._base;
   try {
-    await SheetsAPI.saveMember(m);
+    await SheetsAPI.saveMember(toSave);
   } catch(e) { alert('❌ 멤버 저장 실패: '+e.message); return; }
   if(isNew)MEMBERS.push(m);else Object.assign(MEMBERS.find(x=>x.id===m.id),m);
+  const saved = MEMBERS.find(x => x.id === m.id);
+  if (typeof memberHistResetBase === 'function') memberHistResetBase(saved);
+
+  // 새 멤버 등록일
+  if (isNew) {
+    const start = (document.getElementById('me-start') || {}).value || '';
+    if (start && typeof mhRecordEnroll === 'function') {
+      try { await mhRecordEnroll(m.id, 'active', start, '등록일'); histNote = '\n📅 등록일 ' + start + '부터 명단에 들어갑니다.'; }
+      catch (e) { alert('⚠️ 멤버는 저장됐지만 등록일 저장에 실패했습니다: ' + e.message + '\n멤버 화면의 상태 변경에서 다시 입력해주세요.'); }
+    }
+  }
+  if (typeof memberHistApplyToday === 'function') memberHistApplyToday();
 
   saveToStorage(); closeOv('ov-medit'); filterM(); renderAtt();
-  alert((isNew ? '새 멤버 추가: ' : '') + m.kr + ' 저장됨');
+  alert((isNew ? '새 멤버 추가: ' : '') + m.kr + ' 저장됨' + histNote);
 }
 
 // ── 멤버 Sheets 전체 업로드 ──────────────────────────────────
@@ -1171,6 +1229,10 @@ async function openMemberDetail(mid) {
   }
 
   // Incident 이력 (최신 3건)
+  // 📅 변경 이력 (적용일 기준) — 예정된 변경 포함
+  html += section('📅 변경 이력 · 예정된 변경');
+  html += '<div id="mh-box-' + mid + '">' + (typeof mhDetailHTML === 'function' ? mhDetailHTML(mid) : '') + '</div>';
+
   html += section('🚨 Incident 이력');
   if (typeof incidents !== 'undefined' && incidents.length) {
     var memberIncs = incidents.filter(function(a){ return String(a['멤버ID']) === String(mid); })
@@ -1401,4 +1463,74 @@ window.addEventListener('pageshow', function(){
 // Nutrition/Assessment 미완료 배지 클릭 → 업무관리 해당 폼으로 바로 이동
 function goToFormForMember(mid, type) {
   window.location.href = 'operations.html?tab=forms&mid=' + mid + '&type=' + type;
+}
+
+// ── 멤버 상세: 변경 이력 표시·추가·삭제 ──────────────────────────
+function mhDetailHTML(mid) {
+  var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var rows = MEMBER_HIST.filter(function (h) { return h.mid === String(mid); })
+    .sort(function (a, b) { return (b.from || '').localeCompare(a.from || '') || (b.at || '').localeCompare(a.at || ''); });
+  var html = '';
+  if (!rows.length) html += '<div style="font-size:12px;color:#8E8E93;padding:4px 0">변경 이력 없음 (지금 값이 처음부터 적용)</div>';
+  else html += rows.map(function (h) {
+    var future = h.from && h.from > todayISO;
+    return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:.5px solid #F2F2F7;' + (future ? 'background:#E6F1FB;border-radius:6px;padding-left:6px' : '') + '">'
+      + '<span style="font-size:11px;min-width:82px;color:' + (future ? '#0C447C' : '#8E8E93') + ';font-weight:' + (future ? '700' : '400') + '">' + (h.from ? esc(h.from) : '처음부터') + (future ? '<br>예정' : '') + '</span>'
+      + '<span style="font-size:11px;color:#8E8E93;min-width:70px">' + esc(MH_LABEL[h.field] || h.field) + '</span>'
+      + '<span style="font-size:12px;flex:1">' + esc(mhValueText(h.field, h.value)) + (h.note ? ' <span style="color:#8E8E93;font-size:10px">(' + esc(h.note) + ')</span>' : '') + '<div style="font-size:10px;color:#AEAEB2">' + esc(h.by) + ' · ' + esc(String(h.at).slice(0, 10)) + '</div></span>'
+      + '<button class="btn-sm" style="color:#C0392B" onclick="mhDeleteFromDetail(\'' + esc(h.id) + '\',\'' + esc(mid) + '\')">삭제</button></div>';
+  }).join('');
+  html += '<div style="margin-top:8px"><button class="btn-sm" onclick="mhAddFromDetail(\'' + esc(mid) + '\')">+ 과거 변경 직접 추가</button></div>'
+    + '<div style="font-size:10px;color:#8E8E93;margin-top:4px">요일·보험사·ID·주소는 "정보 수정"에서, 등록/탈퇴는 "상태 변경"에서 적용일과 함께 바꾸면 이력이 자동으로 남습니다.</div>';
+  return html;
+}
+function mhRefreshDetail(mid) { var box = document.getElementById('mh-box-' + mid); if (box) box.innerHTML = mhDetailHTML(mid); }
+async function mhDeleteFromDetail(id, mid) {
+  var h = MEMBER_HIST.find(function (x) { return x.id === id; }); if (!h) return;
+  if (!confirm((MH_LABEL[h.field] || h.field) + ' 이력 (' + (h.from || '처음부터') + ': ' + mhValueText(h.field, h.value) + ')을 삭제할까요?\n삭제하면 그 날짜 기록 계산이 바로 바뀝니다.')) return;
+  try { await mhDelete(id); } catch (e) { alert('❌ 삭제 실패: ' + e.message); return; }
+  memberHistApplyToday(); mhRefreshDetail(mid); if (typeof filterM === 'function') filterM(); if (typeof renderAtt === 'function') renderAtt();
+}
+// 이력이 생기기 전(2026-12-08 이전)에 바뀐 것을 나중에 넣을 때
+function mhAskValue(f, title) {
+  if (f === 'days') {
+    var d = (prompt(title + '\n출석 요일 (예: Mon,Wed,Fri — Sun Mon Tue Wed Thu Fri Sat 중)') || '').trim(); if (!d) return null;
+    var ok = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var list = d.split(/[ ,]+/).map(function (x) { x = x.trim(); return x.charAt(0).toUpperCase() + x.slice(1, 3).toLowerCase(); }).filter(function (x) { return ok.indexOf(x) >= 0; });
+    if (!list.length) { alert('요일을 알아보지 못했습니다.'); return null; } return list.join(',');
+  }
+  if (f === 'ins') {
+    var opts = ['Anthem_MLTC', 'Anthem_MAP', 'CLP', 'SWH'];
+    var k = parseInt(prompt(title + '\n보험사 번호:\n' + opts.map(function (o, i) { return (i + 1) + '. ' + (typeof insLabel === 'function' ? insLabel(o) : o); }).join('\n')) || '', 10);
+    return k >= 1 && k <= opts.length ? opts[k - 1] : null;
+  }
+  if (f === 'mltc') { var v = prompt(title + '\n보험 멤버 ID (CenterLight ID 등, 없으면 빈칸)'); return v == null ? null : v.trim(); }
+  if (f === 'address') {
+    var addr = prompt(title + '\n주소 (번지·도로)'); if (addr == null || !addr.trim()) return null;
+    var city = (prompt('City', 'Flushing') || '').trim(), zip = (prompt('Zip') || '').trim();
+    return JSON.stringify({ addr: addr.trim(), city: city, state: 'NY', zip: zip, lat: '', lng: '' });
+  }
+  var e = parseInt(prompt(title + '\n1. 등록\n2. 탈퇴') || '', 10); return e === 1 ? 'active' : e === 2 ? 'disenrolled' : null;
+}
+async function mhAddFromDetail(mid) {
+  var m = MEMBERS.find(function (x) { return x.id === String(mid); }); if (!m) return;
+  var fields = ['days', 'ins', 'mltc', 'address', 'enroll'];
+  var n = parseInt(prompt('추가할 항목 번호를 입력하세요:\n' + fields.map(function (f, i) { return (i + 1) + '. ' + MH_LABEL[f]; }).join('\n')) || '', 10);
+  if (!(n >= 1 && n <= fields.length)) return;
+  var f = fields[n - 1];
+  var value = mhAskValue(f, '[바뀐 뒤의 값]'); if (value == null) return;
+  var from = (prompt('적용 시작일 (YYYY-MM-DD) — 이 날짜부터 위 값', todayISO) || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) { alert('날짜 형식이 맞지 않습니다 (예: 2026-11-01)'); return; }
+  // 이 항목의 이력이 처음이면, 그 날짜 전의 값도 받음 (과거 날짜가 그 값을 쓰도록)
+  var before = null;
+  if (!mhHas(mid, f)) {
+    before = mhAskValue(f, '[' + from + ' 전까지의 값] — 모르면 취소 (그러면 지금 값을 씁니다)');
+    if (before == null) before = f === 'enroll' ? (value === 'active' ? 'pending' : 'active') : mhValueOf(m._base || m, f);
+  }
+  try {
+    if (before != null) await mhAdd(mid, f, before, '', '이력 시작 전 값');
+    await mhAdd(mid, f, value, from, '직접 추가');
+  } catch (err) { alert('❌ 저장 실패: ' + err.message); return; }
+  memberHistApplyToday(); mhRefreshDetail(mid); if (typeof filterM === 'function') filterM(); if (typeof renderAtt === 'function') renderAtt();
+  if (f === 'address') alert('직접 추가한 주소 이력은 좌표 없이 저장됩니다. 그 기간 배차에서는 "미배정"으로 나올 수 있습니다.');
 }
