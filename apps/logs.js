@@ -846,16 +846,23 @@ function _renderDispatchGroups() {
   }
 
   var isReturn = plan.direction === '하원';
+  // 차량별 회차 이름 (Van2 2차) — 저장되는 배차 이름은 그대로, 화면에만
+  var _tq = [], _tref = [];
+  plan.farAssignments.forEach(function(g, i) { _tq.push({ raw: g.label, dir: plan.direction, date: plan.iso }); _tref.push(['far', i]); });
+  plan.nearBatches.forEach(function(b, i) { _tq.push({ raw: b.label, dir: plan.direction, date: plan.iso }); _tref.push(['near', i]); });
+  var _tinfo = { far: [], near: [] };
+  trpTripInfos(_tq).forEach(function(x, k) { _tinfo[_tref[k][0]][_tref[k][1]] = x; });
+  function tripName(type, i, raw) { var x = _tinfo[type][i]; var n = x ? trpTripLabel(x) : raw; return n + (/직접추가/.test(raw) && n !== raw ? ' (직접추가)' : ''); }
   var html = '';
   html += '<div style="font-size:12px;font-weight:700;color:' + (isReturn ? '#5856D6' : '#D85A30') + ';margin:6px 0 4px">'
-    + (isReturn ? '🌆 하원 순서: 근거리 1차 → 2차 … → 원거리 최종' : '🌅 등원 순서: 원거리 1차 → 근거리 2차 …') + '</div>';
+    + (isReturn ? '🌆 하원 순서: 근거리 먼저 → 원거리 마지막 (차량마다 1차, 2차 …)' : '🌅 등원 순서: 원거리 먼저 → 근거리 (차량마다 1차, 2차 …)') + '</div>';
 
   // ── 원거리 그룹 ──
-  html += '<div style="font-size:12px;font-weight:700;color:#8E8E93;margin:10px 0 6px">🚕 원거리' + (isReturn ? ' — 최종' : ' — 1차') + ' (그룹을 직접 조정할 수 있어요)</div>';
+  html += '<div style="font-size:12px;font-weight:700;color:#8E8E93;margin:10px 0 6px">🚕 원거리' + (isReturn ? ' — 마지막 운행' : ' — 첫 운행') + ' (그룹을 직접 조정할 수 있어요)</div>';
   plan.farAssignments.forEach(function(g, i) {
     var badge = g.mode === 'taxi'
       ? '<span class="badge b-blue">🚕 ' + g.label + '</span>'
-      : '<span class="badge b-warn">🚐 ' + g.label + '</span>';
+      : '<span class="badge b-warn">🚐 ' + tripName('far', i, g.label) + '</span>';
     html += '<div class="log-card">'
       + '<div class="log-top">'
       + '<label style="display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700"><input type="checkbox" class="disp-merge-far" value="' + i + '"> ' + g.cities.join('/') + ' (' + g.members.length + '명)</label>'
@@ -877,11 +884,11 @@ function _renderDispatchGroups() {
 
   var farHtml = html; html = '';
   // ── 근거리 배치 ──
-  html += '<div style="font-size:12px;font-weight:700;color:#8E8E93;margin:16px 0 6px">🚐 근거리' + (isReturn ? ' — 1차부터' : ' — 2차부터') + ' (그룹을 직접 조정할 수 있어요)</div>';
+  html += '<div style="font-size:12px;font-weight:700;color:#8E8E93;margin:16px 0 6px">🚐 근거리 (그룹을 직접 조정할 수 있어요)</div>';
   plan.nearBatches.forEach(function(b, i) {
     html += '<div class="log-card">'
       + '<div class="log-top">'
-      + '<label style="display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700"><input type="checkbox" class="disp-merge-near" value="' + i + '"> ' + b.label + ' — ' + b.cities.join('/') + '</label>'
+      + '<label style="display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700"><input type="checkbox" class="disp-merge-near" value="' + i + '"> ' + tripName('near', i, b.label) + ' — ' + b.cities.join('/') + '</label>'
       + '<span class="badge b-ok">' + b.members.length + '/' + b.cap + '명</span>'
       + ' <span onclick="_dispatchDeleteGroup(\'near\',' + i + ')" style="cursor:pointer;color:#FF3B30;font-size:11px;margin-left:6px">🗑️</span>'
       + '</div>'
@@ -1135,10 +1142,18 @@ function renderTransportLog() {
   var list = [...TRANSPORT_LOG];
   if (from) list = list.filter(function(t) { return t['날짜'] >= from; });
   if (to)   list = list.filter(function(t) { return t['날짜'] <= to; });
+  // 차량별 회차 이름 (Van2 2차) — 저장된 배차 이름은 그대로, 화면에만
+  var trips = list.filter(function(t) { return t['그룹'] !== '캔슬'; }), infos = trpTripInfosFor(trips), tripInfo = new Map();
+  trips.forEach(function(t, i) { tripInfo.set(t, infos[i]); });
+  var vehLabel = function(t) { var x = tripInfo.get(t); return x ? trpTripLabel(x) : (t['차량'] || ''); };
   list.sort(function(a, b) {
-    var d = (b['날짜'] || '').localeCompare(a['날짜'] || '');
+    var d = String(b['날짜'] || '').localeCompare(String(a['날짜'] || ''));
     if (d !== 0) return d;
-    return (a['방향'] || '').localeCompare(b['방향'] || '');
+    var dir = String(a['방향'] || '').localeCompare(String(b['방향'] || ''));
+    if (dir !== 0) return dir;
+    var x = tripInfo.get(a), y = tripInfo.get(b);
+    if (!x || !y) return x ? -1 : y ? 1 : 0; // 캔슬은 그 방향 맨 아래
+    return trpCompareTrips(x, y);
   });
 
   var listEl = document.getElementById('trp-list');
@@ -1156,7 +1171,7 @@ function renderTransportLog() {
       var names = String(t['멤버명단'] || '').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
       var count = Math.max(mids.length, names.length);
       for (var i = 0; i < count; i++) {
-        rows.push({ date: t['날짜'], dir: t['방향'], name: names[i] || mids[i] || '—', vehicle: t['차량'], driver: t['운전자'], memo: '' });
+        rows.push({ date: t['날짜'], dir: t['방향'], name: names[i] || mids[i] || '—', vehicle: vehLabel(t), driver: t['운전자'], memo: '' });
       }
     });
 
@@ -1185,7 +1200,7 @@ function renderTransportLog() {
         var isCancel = t['그룹'] === '캔슬';
         var badge = isCancel
           ? '<span class="badge b-red">🚫 캔슬</span>'
-          : '<span class="badge b-blue">' + (t['차량'] || '—') + ' · ' + (t['인원수'] || 0) + '명</span>';
+          : '<span class="badge b-blue">' + (vehLabel(t) || '—') + ' · ' + (t['인원수'] || 0) + '명</span>';
         return '<div class="log-card">'
           + '<div class="log-top"><div class="log-name">' + (t['방향']||'') + ' · ' + (t['그룹'] || '—') + '</div>' + badge + '</div>'
           + '<div style="font-size:12px;color:#3C3C43;margin-bottom:3px">' + (t['멤버명단'] || '') + (t['메모'] ? ' — ' + t['메모'] : '') + '</div>'
@@ -1223,7 +1238,44 @@ function trpVehicleInfo(label,driver){
   VEHICLE_FLEET.forEach(function(v){var k=String(v.label||'').replace(/\s+/g,'').toLowerCase();if(k&&norm.indexOf(k)>=0&&k.length>base.replace(/\s+/g,'').length)base=v.label;});
   if(!driver){var m=raw.match(/\(([^()]*[A-Za-z][^()]*)\)\)?\s*$/);if(m&&!/^(van|minivan)/i.test(m[1].trim()))driver=m[1].replace(/\s*,\s*/g,', ').trim();}
   var num=raw.match(/^(\d+)\s*차/),shown=base?(base+(num?' · Run '+num[1]:'')):raw.replace(/^택시\s*/,'Taxi ').replace(/^(\d+)\s*차/,'Run $1');
-  return {label:shown,base:base||raw,driver:driver||''};
+  return {label:shown,base:base||raw,driver:driver||'',fleet:!!base,name:base?trpCleanVehicle(base):''};
+}
+// 차량 이름에 붙은 운전자 이름 빼기: "Minivan 2 (jeong kyoung sook)" → "Minivan 2"
+function trpCleanVehicle(v){var s=String(v||'').trim(),m=s.match(/^(.*\S)\s*\(([^()]*)\)\s*$/);return m&&/[A-Za-z]/.test(m[2])&&!/^(van|minivan)/i.test(m[2].trim())?m[1].trim():s;}
+// "Van2" → "Van 2" (영어 인쇄용)
+function trpSpacedVehicle(v){return String(v||'').replace(/^([A-Za-z]+)(\d+)$/,'$1 $2');}
+// 차량 순서: Van(번호순) → Minivan(번호순) → 그 밖의 차량 → 택시
+function trpVehicleSortKey(v){var s=String(v||'').replace(/\s+/g,'').toLowerCase(),n=+((s.match(/(\d+)$/)||[])[1]||0);return {r:/^van/.test(s)?0:/^minivan/.test(s)?1:/^(택시|taxi)/.test(s)?3:2,n:n,s:s};}
+function trpCompareVehicles(a,b){var x=trpVehicleSortKey(a),y=trpVehicleSortKey(b);return x.r-y.r||x.n-y.n||(x.s<y.s?-1:x.s>y.s?1:0);}
+// 저장된 배차 이름의 하루 전체 순서: "3차 (Van2)"=3 · 등원 원거리(번호 없음)=맨 앞 · "최종 (…)"/하원 원거리=맨 끝
+function trpRunOrder(raw,dir){raw=String(raw||'').trim();var m=raw.match(/^(\d+)\s*차/);if(m)return +m[1];if(/^최종/.test(raw))return 9999;return dir==='하원'?9999:1;}
+// 차량별 회차 번호 (그날·같은 방향·같은 차 안에서 1차, 2차 …)
+//  저장된 배차 기록("3차 (Van2)")은 그대로 두고 화면·인쇄 이름만 바꾼다
+//  items: [{raw:'3차 (Van2)', dir:'등원', date:'2026-12-08'}] → 같은 순서로 [{veh:'Van2', n:2, …}]
+function trpTripInfos(items){
+  var out=(items||[]).map(function(it){
+    var raw=String(it.raw==null?'':it.raw).trim();
+    if(/^(택시|taxi)/i.test(raw))return {raw:raw,taxi:true,fleet:false,veh:raw.replace(/^(택시|taxi)\s*/i,'Taxi '),n:0};
+    var vi=trpVehicleInfo(raw,'-');
+    return {raw:raw,taxi:false,fleet:vi.fleet,veh:vi.fleet?vi.name:'',n:0,order:trpRunOrder(raw,it.dir),key:String(it.date||'')+'|'+String(it.dir||'')+'|'+(vi.fleet?vi.name.replace(/\s+/g,'').toLowerCase():'')};
+  });
+  var groups={};out.forEach(function(o,i){if(o.fleet)(groups[o.key]=groups[o.key]||[]).push(i);});
+  Object.keys(groups).forEach(function(k){groups[k].sort(function(a,b){return out[a].order-out[b].order||a-b;}).forEach(function(i,j){out[i].n=j+1;});});
+  return out;
+}
+function trpTripInfosFor(records){return trpTripInfos((records||[]).map(function(t){return {raw:t['차량'],dir:t['방향'],date:trpISO(t['날짜'])};}));}
+// 화면: "Van2 2차" / 영어 인쇄: "Van 2 – Trip 2" (차량 목록에 없는 이름은 저장된 이름 그대로)
+function trpTripLabel(info,en){
+  if(!info)return '';
+  if(info.taxi)return en?info.veh:info.raw;
+  if(!info.fleet||!info.n)return en?String(info.raw).replace(/^(\d+)\s*차/,'Run $1'):info.raw;
+  return en?trpSpacedVehicle(info.veh)+' – Trip '+info.n:info.veh+' '+info.n+'차';
+}
+// 같은 날짜·방향 안에서 차량 순서 → 회차 순서
+function trpCompareTrips(a,b){
+  if(!!a.taxi!==!!b.taxi)return a.taxi?1:-1;
+  if(!!a.fleet!==!!b.fleet)return a.fleet?-1:1;
+  return trpCompareVehicles(a.veh||a.raw,b.veh||b.raw)||(a.n||0)-(b.n||0)||String(a.raw).localeCompare(String(b.raw));
 }
 function trpGroupLabel(g){return String(g||'').replace(/^원거리-?/,'Far · ').replace(/^근거리-?/,'Near · ');}
 
@@ -1264,10 +1316,12 @@ function trpAuditHTML(from,to,records){
   var cancels={};
   records.forEach(function(t){if(t['그룹']!=='캔슬')return;var d=trpISO(t['날짜']);trpRiders(t).forEach(function(r){cancels[d+'|'+r.id]=t['메모']||'';});});
   var trips=records.filter(function(t){return t['그룹']!=='캔슬'&&trpISO(t['날짜'])>=from&&trpISO(t['날짜'])<=to;});
-  trips.sort(function(a,b){return trpISO(a['날짜']).localeCompare(trpISO(b['날짜']))||((a['방향']==='등원'?0:1)-(b['방향']==='등원'?0:1))||String(a['차량']||'').localeCompare(String(b['차량']||''));});
+  // 차량별 회차 이름 (Van 2 – Trip 2)
+  var tinfo=new Map(),tlist=trpTripInfosFor(trips);trips.forEach(function(t,i){tinfo.set(t,tlist[i]);});
+  trips.sort(function(a,b){return trpISO(a['날짜']).localeCompare(trpISO(b['날짜']))||((a['방향']==='등원'?0:1)-(b['방향']==='등원'?0:1))||trpCompareTrips(tinfo.get(a),tinfo.get(b));});
   var runs=[],summary={},totalTrips=0,notCounted=0,vehicles={};
   trips.forEach(function(t){
-    var d=trpISO(t['날짜']),pick=t['방향']!=='하원',vi=trpVehicleInfo(t['차량'],trpDriverName(t['운전자'])),veh=vi.base,run={d:d,pick:pick,veh:vi.label,plate:vehiclePlateOn(vi.base,d),driver:vi.driver,people:[],present:0};
+    var d=trpISO(t['날짜']),pick=t['방향']!=='하원',vi=trpVehicleInfo(t['차량'],trpDriverName(t['운전자'])),veh=vi.base,run={d:d,pick:pick,veh:trpTripLabel(tinfo.get(t),true)||vi.label,plate:vehiclePlateOn(vi.base,d),driver:vi.driver,people:[],present:0};
     if(veh&&VEHICLE_FLEET.some(function(x){return x.label===veh;}))vehicles[veh]=1;
     trpRiders(t).forEach(function(rd){
       // 출결과 교차 검증하지 않음: 차량 기록 그대로. 당일 캔슬(차량 기록)만 제외
@@ -1292,7 +1346,7 @@ function trpAuditHTML(from,to,records){
   }).join('');
   var sum=Object.keys(summary).map(function(k){return summary[k];}).sort(function(a,b){return trpMemberName(a.m,a.id).localeCompare(trpMemberName(b.m,b.id));});
   var sumRows=sum.map(function(x){return '<tr><td><b>'+trpEsc(trpMemberName(x.m,x.id))+'</b></td><td>'+trpEsc(trpDOB(x.m))+'</td><td>'+trpEsc(x.m?(x.m.chartNo||x.m.id):x.id)+'</td><td>'+trpEsc(x.m?x.m.medicaid:'')+'</td><td class="c">'+x.pick+'</td><td class="c">'+x.drop+'</td><td class="c"><b>'+(x.pick+x.drop)+'</b></td></tr>';}).join('');
-  var fleetRows=Object.keys(vehicles).sort().map(function(v){var f=VEHICLE_FLEET.find(function(x){return x.label===v;});var plates=[];((f&&f.plateHistory)||[]).forEach(function(h){if(h.plate&&plates.indexOf(h.plate)<0)plates.push(h.plate);});if(!plates.length&&f&&f.plate)plates.push(f.plate);return trpEsc(v)+': '+(plates.length?trpEsc(plates.join(' / ')):'plate not set');}).join(' · ');
+  var fleetRows=Object.keys(vehicles).sort(function(a,b){return trpCompareVehicles(trpCleanVehicle(a),trpCleanVehicle(b));}).map(function(v){var f=VEHICLE_FLEET.find(function(x){return x.label===v;});var plates=[];((f&&f.plateHistory)||[]).forEach(function(h){if(h.plate&&plates.indexOf(h.plate)<0)plates.push(h.plate);});if(!plates.length&&f&&f.plate)plates.push(f.plate);return trpEsc(trpSpacedVehicle(trpCleanVehicle(v)))+': '+(plates.length?trpEsc(plates.join(' / ')):'plate not set');}).join(' · ');
   var who=(window.ADCSession&&ADCSession.userName())||'';
   var C=(typeof BILLING_CONFIG!=='undefined')?BILLING_CONFIG:{providerName:'NUMBER ONE ADULT DAYCARE',providerAddr:'',NPI:''};
   var now=new Date(),stamp=(now.getMonth()+1)+'/'+now.getDate()+'/'+now.getFullYear()+' '+now.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});

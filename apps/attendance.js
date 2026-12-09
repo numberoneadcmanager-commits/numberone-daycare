@@ -305,7 +305,7 @@ function attendanceWriteBody(iso,mid,r){
 }
 async function saveAttToSheets(iso, mid, r, options) {
   options=options||{};var rowKey=iso+'|'+mid;
-  if(_attRowWrites.has(rowKey)||(_attBulkBusy&&!options.bulk)){if(!options.quiet)alert('이 출결은 저장 중입니다. 잠시 기다려주세요.');return false;}
+  if(_attRowWrites.has(rowKey)||(_attBulkBusy&&!options.bulk)){_attLastErrors[rowKey]=_attBulkBusy?'출석 탭의 "나머지 전원 출석 확정"이 진행 중입니다. 끝난 뒤 다시 해주세요.':'이 멤버의 출결이 저장 중입니다. 잠시 후 다시 해주세요.';if(!options.quiet)alert('이 출결은 저장 중입니다. 잠시 기다려주세요.');return false;}
   _attRowWrites.add(rowKey);delete _attLastErrors[rowKey];
   r=Object.assign({},getRec(iso)[mid]||{},r);
   const nameKr = (MEMBERS.find(m => m.id === mid) || {}).kr || '';
@@ -313,7 +313,8 @@ async function saveAttToSheets(iso, mid, r, options) {
   _attWrites++;
   try {
     await SheetsAPI.post(attendanceWriteBody(iso,mid,r));
-    setRec(iso,mid,{...r});return true;
+    // 저장된 서버 값 기준으로 '원래 값' 갱신 → 같은 화면에서 켰다가 끄는 것도 다음 저장에 반영됨
+    setRec(iso,mid,{...r,noRideOrig:!!(r.noRideAM||r.noRidePM),clReasonOrig:r.clReason||''});return true;
   } catch(e) {
     _attLastErrors[rowKey]=e.message;if(!options.quiet)alert('❌ 출결 저장 실패: '+e.message);return false;
   } finally{_attWrites--;_attRowWrites.delete(rowKey);} 
