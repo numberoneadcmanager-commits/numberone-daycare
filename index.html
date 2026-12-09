@@ -331,7 +331,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
 <script src="apps/attendance.js?v=20261208tr2" defer></script>
 <script src="apps/members.js?v=20261208mh1" defer></script>
 <script src="apps/logs.js?v=20261209inc1" defer></script>
-<script src="apps/incident_report.js?v=20261209inc1" defer></script>
+<script src="apps/incident_report.js?v=20261209inc2" defer></script>
 <script src="apps/centerlight_templates.js?v=20261206cl1" defer></script>
 <script src="apps/centerlight.js?v=20261209ts1" defer></script>
 <script src="apps/auth.js?v=20261208mh1" defer></script>
@@ -636,7 +636,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
           <div><div style="font-size:11px;color:#8E8E93;margin-bottom:3px">종료일</div><input type="date" class="fi" id="inc-to"></div>
         </div>
         <button class="btn-full btn-primary" onclick="openIncModal()">+ 새 Incident 기록</button>
-        <div style="text-align:right;margin:6px 0"><button class="btn-sm" style="color:#5856D6" onclick="incOpenFaxSettings()">📠 팩스 번호 설정</button></div>
+        <div style="text-align:right;margin:6px 0"><button class="btn-sm" style="color:#5856D6" onclick="incOpenFaxSettings()">📠 센터 전화·팩스 (보고서 위쪽)</button></div>
         <div id="inc-list"></div>
       </div>
 
@@ -964,10 +964,10 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:-2px 0 8px"><button type="button" class="btn-sm" id="inc-ai-btn" style="background:#EDE9FE;color:#5856D6;font-weight:700" onclick="incAITidy()">✨ AI로 영어 정리</button><span id="inc-ai-status" style="font-size:11px;color:#8E8E93"></span></div>
   <div id="inc-ai-panel" style="display:none"></div>
   <details id="inc-orig-view" style="display:none;font-size:12px;margin-bottom:8px"><summary style="cursor:pointer;color:#636366">📝 처음 적은 원문 보기</summary><div id="inc-orig-text" style="white-space:pre-wrap;color:#3C3C43;background:#F2F2F7;border-radius:6px;padding:6px 8px;margin-top:4px"></div></details>
-  <div class="frow"><div class="fg" style="margin:0"><div class="fl">목격자</div><input class="m-input" id="inc-wit" placeholder="이름, 직책"></div><div class="fg" style="margin:0"><div class="fl">DOH 보고</div><select class="m-select" id="inc-doh"><option>미보고</option><option>보고 완료</option><option>보고 불필요</option></select></div></div>
+  <div class="frow"><div class="fg" style="margin:0"><div class="fl">목격자</div><input class="m-input" id="inc-wit" placeholder="영어 이름, 직책 (예: Jane Kim, Aide) · 없으면 None"></div><div class="fg" style="margin:0"><div class="fl">DOH 보고</div><select class="m-select" id="inc-doh"><option>미보고</option><option>보고 완료</option><option>보고 불필요</option></select></div></div>
   <div class="frow" style="margin-top:8px"><div class="fg" style="margin:0"><div class="fl">후속 조치 필요 (Follow-Up)</div><select class="m-select" id="inc-followup"><option value="">— 선택 —</option><option value="Y">Y — 필요</option><option value="N">N — 불필요</option></select></div><div class="fg" style="margin:0"><div class="fl">CenterLight Primary Site</div><select class="m-select" id="inc-clsite"><option value="">— CenterLight 멤버만 —</option><option>99th St</option><option>Allerton</option><option>Amityville</option><option>Bushwick</option><option>Flushing</option><option>Grand St</option><option>Ridgewood (Seneca)</option><option>Rockaway Parkway</option><option>Stillwell</option><option>Wallerstein</option><option>Westchester</option></select></div></div>
   <div style="font-size:11px;color:#B35900;margin-top:6px">CenterLight 멤버 사고는 영어로 작성하고, 저장과 별도로 Recreation Supervisor에게 <b>즉시</b> 연락하세요.</div>
-  <div class="fg" style="margin-top:8px"><div class="fl">작성자</div><input class="m-input" id="inc-writer" placeholder="이름, 직책"></div>
+  <div class="fg" style="margin-top:8px"><div class="fl">작성자</div><input class="m-input" id="inc-writer" placeholder="영어 이름, 직책 (예: Jane Kim, Aide)"></div>
   <div class="modal-btns" style="margin-top:10px"><button class="mbt mbt-cancel" onclick="closeOv('ov-inc')">취소</button><button class="mbt mbt-save" onclick="saveIncident()">저장</button></div>
 </div>
 
