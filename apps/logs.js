@@ -52,6 +52,7 @@ function renderIncidents() {
           <span class="log-meta">목격자: ${inc['목격자'] || '—'} · ${inc['작성자'] || '—'}</span>
           <div class="log-actions">
             ${(typeof clIsCLMember==='function'&&clIsCLMember(inc['멤버ID'],String(inc['날짜']||'').slice(0,10))) ? `<button class="btn-sm" style="color:#0C447C" onclick="clDownloadIncident('${inc['ID']}')">CenterLight 양식</button>` : ''}
+            ${inc['멤버ID'] && typeof incPrintFax === 'function' ? `<button class="btn-sm" style="color:#5856D6" onclick="incPrintFax('${inc['ID']}')">📠 팩스용 PDF</button>` : ''}
             <button class="btn-sm" onclick="editLog('incident','${inc['ID']}')">수정</button>
             <button class="btn-danger" onclick="delLog('incident','${inc['ID']}')">삭제</button>
           </div>
@@ -76,6 +77,7 @@ function openIncModal(id = null) {
   document.getElementById('inc-doh').value    = inc ? inc['DOH보고']: '미보고';
   document.getElementById('inc-writer').value = inc ? inc['작성자'] : '';
   resetMSel('inc', inc ? String(inc['멤버ID'] || '') : '');
+  if (typeof incAIReset === 'function') incAIReset(inc ? (inc['원문'] || '') : '');
   openOv('ov-inc');
 }
 
@@ -89,6 +91,7 @@ async function saveIncident() {
     '설명': gv('inc-desc'), '조치': gv('inc-action'), '목격자': gv('inc-wit'),
     'DOH보고': gv('inc-doh'), '작성자': gv('inc-writer'), '작성시각': new Date().toLocaleString('ko-KR'),
     '후속조치': gv('inc-followup'), 'CL사이트': gv('inc-clsite'),
+    '원문': ((document.getElementById('inc-orig') || {}).value || ''),
   };
   // 사고 날짜 기준 보험사 (보험 변경 이력 반영)
   const memOn = (mid && typeof memberOn === 'function' && /^\d{4}-\d{2}-\d{2}$/.test(data['날짜'])) ? memberOn(mem, data['날짜']) : mem;
