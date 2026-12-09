@@ -293,8 +293,17 @@ function clRecheck(row){
 }
 // 메모지에 직접 입력한 값 (기본값은 저장하지 않음)
 function clTrip(runId,mid){var d=(CL_STATE.day||{}).trip||{};return (d[runId]||{})[mid]||{};}
-// 그 회차에 메모지 내용을 하나라도 넣었는지 (기본값은 넣은 것으로 치지 않음)
-function clRunHasTrip(runId){var d=((CL_STATE.day||{}).trip||{})[runId]||{};return Object.keys(d).some(function(k){var t=d[k]||{};return !!(t.res||t.t||t.belt||String(t.why||'').trim()||t.late);});}
+// 그 회차에 메모지 내용을 넣기 시작했는지 — 기본값과 다른 값만 셈
+//  (시간 · 기본값과 다른 결과 · 벨트 N · 사유 · 지연). 예전에 골라 둔 '탑승'·'Y'는 기본값과 같아서 세지 않음
+function clRunHasTrip(runId){
+  var S=CL_STATE,d=((S.day||{}).trip||{})[runId]||{},run=(S.runs||[]).find(function(x){return x.id===runId;})||{id:runId,dir:''};
+  return Object.keys(d).some(function(mid){
+    var t=d[mid]||{};
+    if(t.t||t.late||String(t.why||'').trim())return true;
+    if(t.res&&t.res!==(clTripDefault(run,mid).res||''))return true;
+    return !!(t.belt&&t.belt!=='Y');
+  });
+}
 // 차량 결과 기본값: 출석 + 그 방향 차량 이용 → 탑승(벨트 Y) / 차량 미이용 → 혼자·가족 / 결석 → 결석 / 출석 미표시 → 없음
 function clTripDefault(run,mid){
   var r=(CL_STATE.rows||[]).find(function(x){return x.mid===mid;});
@@ -775,7 +784,7 @@ async function clPrintTripSheets(final){
         +'<td style="font-size:10px">'+(final?clEsc(tr.why||''):'')+'</td><td class="c">'+box(!!tr.late)+'</td></tr>';
     }).join('');
     var inc=final?((S.day.runInc||{})[x.id]===''||(S.day.runInc||{})[x.id]==null?'':S.day.runInc[x.id]):'';
-    return '<div class="pg"><div class="hd"><div style="font-size:12px;font-weight:bold;max-width:160px">'+clEsc(I.acsName||'')+'</div><div style="text-align:center"><h1>DAILY TRANSPORTATION LOG — '+(isAM?'AM (HOME → CENTER)':'PM (CENTER → HOME)')+'</h1><div class="sub">'+(final?'Final log — times recorded during the run (trip sheet attached)':'Trip sheet — fill in during the run')+'</div></div><div style="font-size:11px;font-weight:bold">'+(isAM?'AM':'PM')+' · '+clEsc(x.labelEn||x.label)+'</div></div>'
+    return '<div class="pg"><div class="hd"><div style="font-size:12px;font-weight:bold;max-width:160px">'+clEsc(I.acsName||'')+'</div><div style="text-align:center">'+(final?'<h1>DAILY TRANSPORTATION LOG — '+(isAM?'AM (HOME → CENTER)':'PM (CENTER → HOME)')+'</h1><div class="sub">Final log — times recorded during the run (trip sheet attached)</div>':'<h1>TRIP SHEET — Driver\'s run notes (not the final log)</h1><div class="sub">'+(isAM?'AM (HOME → CENTER)':'PM (CENTER → HOME)')+' · Fill in during the run</div>')+'</div><div style="font-size:11px;font-weight:bold">'+(isAM?'AM':'PM')+' · '+clEsc(x.labelEn||x.label)+'</div></div>'
       +'<div class="meta"><div>Program: <span>'+clEsc(I.acsName||'')+'</span></div><div>Date: <span>'+clEsc(clUSDate(iso))+' ('+clEsc(clDayName(iso))+')</span></div><div>Vehicle: <span>'+clEsc(x.vehEn||x.labelEn||x.label)+(plate?' · '+clEsc(plate):'')+'</span></div><div>Driver: <span>'+clEsc(x.driver||'')+'</span></div></div>'
       +'<div class="ct"><b>'+(isAM?'Center drop-off (arrival) time':'Departure time from center')+':</b> '+(final&&rt?clEsc(clTime12(rt)):'__________')+'</div>'
       +'<table><thead><tr><th>#</th><th style="width:12%">Participant CL ID #</th><th style="width:13%">Last name</th><th style="width:13%">First name</th><th style="width:10%">'+(isAM?'Pick-up time':'Drop-off time @ home')+'</th><th style="width:27%">Result</th><th style="width:9%">Seat belt verified</th><th>If seat belt N: reason / action</th><th style="width:5%">Late</th></tr></thead><tbody>'+rows+'</tbody></table>'
