@@ -700,31 +700,82 @@ async function generateDispatchPlan() {
     return clusters;
   }
 
-  var html = '';
-  var taxiCounter = 0, farVehicleCounter = 0, clNoTaxi = [];
+  var taxiCounter = 0, clNoTaxi = [], notes = [];
   var farAssignments = [];
+  // 원거리 운행(등원 1차 / 하원 최종)에 아직 안 쓴 차량 — 각 차량은 원거리 한 번만
+  var freeVehicles = VEHICLES.slice();
+  function _farLabel(vh) { return isReturn ? '최종 (' + vh.label + ')' : vh.label; }
+  function _citiesOf(members) { var c = []; members.forEach(function(m) { var x = m.city || '(주소없음)'; if (c.indexOf(x) === -1) c.push(x); }); return c; }
+  function _angDiff(a, b) { var d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; }
 
-  var farClusters = _sortClusters(_clusterMembers(farMembers));
+  // ── ① CenterLight 원거리 먼저: 택시를 못 타므로 우리 차량 원거리 운행에 먼저 태우고,
+  //       남는 자리는 같은 방향·가까운 다른 보험 멤버로 채움 ──
+  var farCL = farMembers.filter(function(m) { return m.ins === 'CLP'; });
+  var farRest = farMembers.filter(function(m) { return m.ins !== 'CLP'; });
+  if (farCL.length) {
+    var bySector = {};
+    farCL.forEach(function(m) { var sct = _sectorOf(m._bearing); (bySector[sct] = bySector[sct] || []).push(m); });
+    var clGroups = Object.keys(bySector).map(function(sct) {
+      var g = bySector[sct].sort(function(a, b) { return a._dist - b._dist; });
+      var others = farRest.filter(function(m) { return _sectorOf(m._bearing) === +sct; }).length;
+      return { sector: +sct, members: g, bearing: g.reduce(function(t, m) { return t + m._bearing; }, 0) / g.length, others: others, demand: g.length + others };
+    });
+    // 같은 방향 원거리 인원이 많은 곳부터, 그 인원이 다 타는 가장 작은 차량 (없으면 가장 큰 차량)
+    //  → 큰 차량은 다른 원거리 그룹이 쓸 수 있게 남김
+    clGroups.sort(function(a, b) { return b.demand - a.demand; });
+    var clChunks = [];
+    clGroups.forEach(function(g) {
+      var rem = g.members.slice(), first = true;
+      while (rem.length) {
+        if (!freeVehicles.length) {
+          // 차량이 모자람 → 방향이 가장 가까운 CenterLight 차량에 자리가 있으면 태움
+          var best = null;
+          clChunks.forEach(function(c) { if (c.vh.cap - c.members.length > 0 && (!best || _angDiff(c.bearing, g.bearing) < _angDiff(best.bearing, g.bearing))) best = c; });
+          if (best) { best.members = best.members.concat(rem.splice(0, best.vh.cap - best.members.length)); continue; }
+          clNoTaxi = clNoTaxi.concat(rem.splice(0));
+          break;
+        }
+        var need = rem.length + (first ? g.others : 0); first = false;
+        var vh = freeVehicles.filter(function(v) { return (v.cap || 0) >= need; }).sort(function(a, b) { return a.cap - b.cap; })[0]
+          || freeVehicles.slice().sort(function(a, b) { return (b.cap || 0) - (a.cap || 0); })[0];
+        freeVehicles.splice(freeVehicles.indexOf(vh), 1);
+        clChunks.push({ vh: vh, members: rem.splice(0, vh.cap), sector: g.sector, bearing: g.bearing });
+      }
+    });
+    // 남는 자리: 같은 방향(섹터)이거나 같은 City이거나 1.5마일 이내인 다른 보험 멤버 — 가까운 순
+    clChunks.forEach(function(c) {
+      var left = c.vh.cap - c.members.length;
+      if (left <= 0) return;
+      var cl = c.members.slice();
+      var near = function(m) { return Math.min.apply(null, cl.map(function(x) { return _haversineMiles(x.lat, x.lng, m.lat, m.lng); })); };
+      var sameCity = function(m) { var cy = String(m.city || '').trim().toUpperCase(); return !!cy && cl.some(function(x) { return String(x.city || '').trim().toUpperCase() === cy; }); };
+      var cand = farRest.filter(function(m) { return _sectorOf(m._bearing) === c.sector || sameCity(m) || near(m) <= 1.5; })
+        .map(function(m) { return { m: m, d: near(m) }; }).sort(function(a, b) { return a.d - b.d; }).slice(0, left).map(function(x) { return x.m; });
+      c.members = c.members.concat(cand);
+      farRest = farRest.filter(function(m) { return cand.indexOf(m) === -1; });
+    });
+    clChunks.forEach(function(c) { farAssignments.push({ members: c.members, mode: 'vehicle', label: _farLabel(c.vh), cities: _citiesOf(c.members) }); });
+    // 남은 차량은 원래 순서(Van1 → Van2 → …)로 되돌림
+    freeVehicles.sort(function(a, b) { return VEHICLES.indexOf(a) - VEHICLES.indexOf(b); });
+    notes.push('CenterLight 원거리 ' + (farCL.length - clNoTaxi.length) + '명을 차량 원거리 운행(' + (isReturn ? '마지막 운행' : '1차') + ')에 먼저 배정했습니다.');
+  }
 
-  html += '<div style="font-size:12px;font-weight:700;color:#8E8E93;margin:10px 0 6px">🚕 원거리 (' + farMembers.length + '명, ' + FAR_DISTANCE_MILES + '마일 초과)</div>';
-  if (!farClusters.length) {
-    html += '<div class="empty-msg" style="padding:10px">원거리 멤버 없음</div>';
-  } else {
+  // ── ② 나머지 원거리: 남은 차량 → 택시 ──
+  var farClusters = _sortClusters(_clusterMembers(farRest));
+  if (farClusters.length) {
     // 클러스터(같은 City/1마일 이내)를 최대한 유지한 채, 같은 방향(섹터)의 클러스터끼리만
     // 차량 정원만큼 합침. 방향이 다르면 무조건 새 차량/택시로 분리 (엉뚱한 자치구를 한 차에 몰아넣지 않도록)
     var curChunk = null, curLeft = 0, curSector = null;
 
     // 택시는 4명까지만 태울 수 있음 — 그 이상은 여러 대로 자동 분리
     function _pushAsTaxis(members) {
-      // CenterLight 멤버는 택시로 보내지 않음 → 우리 차량(근거리 회차)으로 넘김
+      // CenterLight 멤버는 택시로 보내지 않음 (①에서 먼저 배정하므로 보통 없음) → 근거리 회차로
       members = members.filter(function(m) { if (m.ins === 'CLP') { clNoTaxi.push(m); return false; } return true; });
       var remaining = members.slice();
       while (remaining.length) {
         taxiCounter++;
         var chunk = remaining.splice(0, TAXI_CAPACITY);
-        var cities = [];
-        chunk.forEach(function(m) { var c = m.city || '(주소없음)'; if (cities.indexOf(c) === -1) cities.push(c); });
-        farAssignments.push({ members: chunk, mode: 'taxi', label: '택시' + taxiCounter, cities: cities });
+        farAssignments.push({ members: chunk, mode: 'taxi', label: '택시' + taxiCounter, cities: _citiesOf(chunk) });
       }
     }
 
@@ -732,9 +783,10 @@ async function generateDispatchPlan() {
       if (curChunk && curChunk.members.length) {
         if (curChunk.members.length <= 5) {
           // 5명 이하는 차량 대신 택시로. 이 그룹에 잡아뒀던 차량은 반납해서 다음 그룹이 쓸 수 있게 한다.
-          if (curChunk.mode === 'vehicle' && farVehicleCounter > 0) farVehicleCounter--;
+          if (curChunk.mode === 'vehicle' && curChunk._vh) freeVehicles.unshift(curChunk._vh);
           _pushAsTaxis(curChunk.members);
         } else {
+          delete curChunk._vh;
           farAssignments.push(curChunk);
         }
       }
@@ -749,14 +801,13 @@ async function generateDispatchPlan() {
       var remaining = cluster.members.slice();
       while (remaining.length) {
         if (!curChunk) {
-          // ★ 우리 차량은 총 3대뿐(Van1, Van2, Minivan1) — 원거리(1차)엔 각 차량 딱 한 번만 배정 가능
-          if (farVehicleCounter >= VEHICLES.length) {
+          // 원거리엔 각 차량 딱 한 번만 배정 가능
+          if (!freeVehicles.length) {
             _pushAsTaxis(remaining.splice(0)); // 차량 소진 — 남은 인원 전부 택시로 (4명씩 분리)
             break;
           }
-          var vh = VEHICLES[farVehicleCounter];
-          farVehicleCounter++;
-          curChunk = { members: [], mode: 'vehicle', label: isReturn ? '최종 (' + vh.label + ')' : vh.label, cities: [] };
+          var vh = freeVehicles.shift();
+          curChunk = { members: [], mode: 'vehicle', label: _farLabel(vh), cities: [], _vh: vh };
           curLeft = vh.cap;
           curSector = clusterSector;
         }
@@ -768,19 +819,16 @@ async function generateDispatchPlan() {
       }
     });
     _closeFarChunk(); // 마지막 청크 마무리 (5명 이하면 택시로 전환)
-
-    farAssignments.forEach(function(g) {
-      var badge = g.mode === 'taxi'
-        ? '<span class="badge b-blue">🚕 ' + g.label + '</span>'
-        : '<span class="badge b-warn">🚐 ' + g.label + '</span>';
-      html += '<div class="log-card">'
-        + '<div class="log-top"><div class="log-name">' + g.cities.join('/') + ' (' + g.members.length + '명)</div>' + badge + '</div>'
-        + '<div style="font-size:12px;color:#3C3C43">' + g.members.map(function(m) { return m.kr + ' (' + (m.city||'—') + ', ' + m._dist.toFixed(1) + 'mi)'; }).join(', ') + '</div>'
-        + '</div>';
-    });
   }
+  // 보기 좋게: 차량(Van1 → Van2 → …) 먼저, 그다음 택시
+  farAssignments.sort(function(a, b) {
+    if (a.mode !== b.mode) return a.mode === 'vehicle' ? -1 : 1;
+    if (a.mode === 'taxi') return (parseInt(a.label.replace(/\D/g, ''), 10) || 0) - (parseInt(b.label.replace(/\D/g, ''), 10) || 0);
+    var ia = VEHICLES.findIndex(function(v) { return a.label === _farLabel(v); }), ib = VEHICLES.findIndex(function(v) { return b.label === _farLabel(v); });
+    return ia - ib;
+  });
 
-  if (clNoTaxi.length) html += '<div style="font-size:12px;color:#0C447C;background:#E6F1FB;border-radius:8px;padding:6px 10px;margin:6px 0">CenterLight 멤버 ' + clNoTaxi.length + '명(' + clNoTaxi.map(function(m){return m.kr;}).join(', ') + ')은 택시 대신 우리 차량 회차로 배정했습니다.</div>';
+  if (clNoTaxi.length) notes.push('⚠️ CenterLight 멤버 ' + clNoTaxi.length + '명(' + clNoTaxi.map(function(m){return m.kr;}).join(', ') + ')은 원거리 차량 자리가 모자라 근거리 회차로 배정했습니다. 확인해주세요.');
   // ── 근거리: 같은 방식으로 클러스터링 후 차량 정원대로 채움 (택시 없이 전부 우리 차량) ──
   var nearClusters = _sortClusters(_clusterMembers(nearMembers.concat(clNoTaxi)));
   var batches = [];
@@ -814,7 +862,7 @@ async function generateDispatchPlan() {
     batches.forEach(function(b, i) { b.label = (i + 1) + '차 (' + b.vehicle + ')'; });
   }
 
-  window._dispatchPlan = { baseline: baseline, iso: iso, direction: direction, farAssignments: farAssignments, nearBatches: batches, unassigned: [] };
+  window._dispatchPlan = { baseline: baseline, iso: iso, direction: direction, farAssignments: farAssignments, nearBatches: batches, unassigned: [], notes: notes };
   if (noCoord.length) window._dispatchPlan.unassigned = window._dispatchPlan.unassigned.concat(noCoord);
 
   resultEl.innerHTML = '<div id="disp-editable"></div>'
@@ -824,6 +872,22 @@ async function generateDispatchPlan() {
   _renderDispatchGroups();
 }
 
+// 배차 화면 이름 색 (보험사) — 앱 화면에만
+var DISP_INS_COLORS = [
+  { key: 'clp',    label: 'CenterLight', color: '#B42318', bold: true },
+  { key: 'anthem', label: 'Anthem',      color: '#1F5FBF' },
+  { key: 'swh',    label: 'SWH',         color: '#18794E' }
+];
+function _dispInsStyle(m) {
+  var ins = String((m && m.ins) || '').toLowerCase();
+  var c = DISP_INS_COLORS.find(function(x) { return ins.indexOf(x.key) !== -1; });
+  return c ? 'color:' + c.color + (c.bold ? ';font-weight:700' : '') : '';
+}
+function _dispInsLegend() {
+  return '<div style="font-size:11px;color:#636366;margin:4px 0 6px">이름 색: '
+    + DISP_INS_COLORS.map(function(c) { return '<span style="color:' + c.color + (c.bold ? ';font-weight:700' : '') + '">■ ' + c.label + '</span>'; }).join(' &nbsp;')
+    + ' &nbsp;<span style="color:#1C1C1E">■ 그 밖</span></div>';
+}
 // ── 배차 결과를 사람이 직접 빼기/추가/합치기로 수정할 수 있게 그리기 ──
 function _renderDispatchGroups() {
   var plan = window._dispatchPlan;
@@ -833,14 +897,14 @@ function _renderDispatchGroups() {
 
   function memberChip(m, groupType, groupIdx) {
     return '<span style="display:inline-flex;align-items:center;gap:3px;background:#F2F2F7;border-radius:6px;padding:2px 6px;margin:2px;font-size:11px">'
-      + m.kr + ' (' + (m.city||'—') + ')'
+      + '<span style="' + _dispInsStyle(m) + '">' + m.kr + '</span> (' + (m.city||'—') + ')'
       + ' <span onclick="_dispatchRemoveMember(\'' + groupType + '\',' + groupIdx + ',\'' + m.id + '\')" style="cursor:pointer;color:#FF3B30;font-weight:900;padding:0 2px">✕</span>'
       + '</span>';
   }
 
   function unassignedSelect(groupType, groupIdx) {
     if (!plan.unassigned.length) return '';
-    var opts = plan.unassigned.map(function(m) { return '<option value="' + m.id + '">' + m.kr + ' (' + (m.city||'—') + ')</option>'; }).join('');
+    var opts = plan.unassigned.map(function(m) { return '<option value="' + m.id + '" style="' + _dispInsStyle(m) + '">' + m.kr + ' (' + (m.city||'—') + ')' + (m.ins === 'CLP' && groupType === 'far' && (plan.farAssignments[groupIdx] || {}).mode === 'taxi' ? ' — 택시 불가' : '') + '</option>'; }).join('');
     return '<select onchange="if(this.value){_dispatchAddMember(\'' + groupType + '\',' + groupIdx + ',this.value);this.value=\'\';}" style="font-size:11px;border:1px solid #E5E5EA;border-radius:6px;padding:3px;margin-top:4px">'
       + '<option value="">+ 미배정 멤버 추가...</option>' + opts + '</select>';
   }
@@ -854,8 +918,10 @@ function _renderDispatchGroups() {
   trpTripInfos(_tq).forEach(function(x, k) { _tinfo[_tref[k][0]][_tref[k][1]] = x; });
   function tripName(type, i, raw) { var x = _tinfo[type][i]; var n = x ? trpTripLabel(x) : raw; return n + (/직접추가/.test(raw) && n !== raw ? ' (직접추가)' : ''); }
   var html = '';
+  (plan.notes || []).forEach(function(n) { html += '<div style="font-size:12px;color:' + (/^⚠️/.test(n) ? '#B35900;background:#FFF4E5' : '#0C447C;background:#E6F1FB') + ';border-radius:8px;padding:6px 10px;margin:4px 0">' + n + '</div>'; });
   html += '<div style="font-size:12px;font-weight:700;color:' + (isReturn ? '#5856D6' : '#D85A30') + ';margin:6px 0 4px">'
     + (isReturn ? '🌆 하원 순서: 근거리 먼저 → 원거리 마지막 (차량마다 1차, 2차 …)' : '🌅 등원 순서: 원거리 먼저 → 근거리 (차량마다 1차, 2차 …)') + '</div>';
+  var legendHtml = _dispInsLegend();
 
   // ── 원거리 그룹 ──
   html += '<div style="font-size:12px;font-weight:700;color:#8E8E93;margin:10px 0 6px">🚕 원거리' + (isReturn ? ' — 마지막 운행' : ' — 첫 운행') + ' (그룹을 직접 조정할 수 있어요)</div>';
@@ -870,6 +936,7 @@ function _renderDispatchGroups() {
       + ' <span onclick="_dispatchDeleteGroup(\'far\',' + i + ')" style="cursor:pointer;color:#FF3B30;font-size:11px;margin-left:6px">🗑️</span>'
       + '</div>'
       + '<div>' + g.members.map(function(m) { return memberChip(m, 'far', i); }).join('') + '</div>'
+      + (g.mode === 'taxi' && g.members.some(function(m) { return m.ins === 'CLP'; }) ? '<div style="font-size:12px;color:#B42318;background:#FEF3F2;border-radius:6px;padding:4px 8px;margin-top:4px">⚠️ CenterLight 멤버는 택시를 탈 수 없습니다 — ✕로 빼서 차량 그룹에 넣어주세요</div>' : '')
       + unassignedSelect('far', i)
       + (g.mode === 'vehicle' ? '<div class="frow" style="margin-top:8px;gap:6px"><input class="fi" id="disp-driver-far-' + i + '" placeholder="운전자 이름" style="font-size:12px"></div>' : '')
       + '</div>';
@@ -905,13 +972,14 @@ function _renderDispatchGroups() {
   html += '</div>';
   var nearHtml = html;
   // 하원은 근거리(1차~)를 먼저, 원거리(최종)를 나중에 보여준다
-  html = isReturn ? farHtml.replace(/^(<div[^>]*>🌆[^<]*<\/div>)/, '$1' + nearHtml) : farHtml + nearHtml;
+  html = isReturn ? farHtml.replace(/(<div[^>]*>🌆[^<]*<\/div>)/, '$1' + nearHtml) : farHtml + nearHtml;
+  html = legendHtml + html;
 
   // ── 미배정 멤버 풀 ──
   if (plan.unassigned.length) {
     html += '<div style="font-size:12px;font-weight:700;color:#FF3B30;margin:16px 0 6px">⚠️ 미배정 멤버 (' + plan.unassigned.length + '명) — 위 그룹의 드롭다운으로 추가해주세요</div>';
     html += '<div class="log-card">' + plan.unassigned.map(function(m) {
-      return '<span style="display:inline-block;background:#FFEBEE;color:#FF3B30;border-radius:6px;padding:3px 8px;margin:2px;font-size:11px">' + m.kr + ' (' + (m.city||'—') + ')</span>';
+      return '<span style="display:inline-block;background:#FFEBEE;color:#FF3B30;border-radius:6px;padding:3px 8px;margin:2px;font-size:11px"><span style="' + _dispInsStyle(m) + '">' + m.kr + '</span> (' + (m.city||'—') + ')</span>';
     }).join('') + '</div>';
   }
 
@@ -937,7 +1005,7 @@ function _dispatchAddMember(groupType, groupIdx, mid) {
   if (!group) return;
   var idx = plan.unassigned.findIndex(function(m) { return m.id === mid; });
   if (idx === -1) return;
-  if (group.mode === 'taxi' && plan.unassigned[idx].ins === 'CLP') { alert('CenterLight 멤버는 택시로 배정하지 않습니다. 우리 차량 그룹에 추가해주세요.'); _renderDispatchGroups(); return; }
+  if (group.mode === 'taxi' && plan.unassigned[idx].ins === 'CLP') { alert('⚠️ ' + plan.unassigned[idx].kr + '님은 CenterLight 멤버라 택시를 탈 수 없습니다.\n우리 차량 그룹에 넣어주세요.'); _renderDispatchGroups(); return; }
   var member = plan.unassigned.splice(idx, 1)[0];
   group.members.push(member);
   if (group.cities && group.cities.indexOf(member.city) === -1) group.cities.push(member.city || '(주소없음)');
@@ -981,11 +1049,18 @@ function _dispatchMergeChecked(groupType) {
   checked.sort(function(a, b) { return a - b; });
 
   var arr = groupType === 'far' ? plan.farAssignments : plan.nearBatches;
-  var baseIdx = checked[0];
+  // 택시 + 차량을 합치면 차량 그룹으로 합침 (CenterLight 멤버가 택시에 들어가지 않게)
+  var vIdx = checked.filter(function(k) { return arr[k] && arr[k].mode !== 'taxi'; });
+  var baseIdx = vIdx.length ? vIdx[0] : checked[0];
   var base = arr[baseIdx];
+  if (base.mode === 'taxi' && checked.some(function(k) { return arr[k].members.some(function(m) { return m.ins === 'CLP'; }); })) {
+    alert('⚠️ 택시 그룹끼리 합치면 CenterLight 멤버가 택시에 들어갑니다. CenterLight 멤버는 차량 그룹으로 옮겨주세요.');
+    return;
+  }
+  var others = checked.filter(function(k) { return k !== baseIdx; }).sort(function(a, b) { return b - a; });
 
-  for (var i = checked.length - 1; i >= 1; i--) {
-    var idx = checked[i];
+  for (var oi = 0; oi < others.length; oi++) {
+    var idx = others[oi];
     var toMerge = arr[idx];
     base.members = base.members.concat(toMerge.members);
     (toMerge.cities || []).forEach(function(c) { if (base.cities.indexOf(c) === -1) base.cities.push(c); });
@@ -1028,6 +1103,9 @@ async function saveDispatchToLog() {
   var direction = plan.direction || (document.getElementById('disp-direction') || {}).value || '등원';
   var selDir = (document.getElementById('disp-direction') || {}).value;
   if (selDir && selDir !== direction) { alert('방향을 바꾼 뒤 배차 계획이 다시 만들어지지 않았습니다. 배차 계획을 다시 생성해주세요.'); return; }
+  var clTaxi = [];
+  plan.farAssignments.forEach(function(g) { if (g.mode === 'taxi') g.members.forEach(function(m) { if (m.ins === 'CLP') clTaxi.push(m.kr + '(' + g.label + ')'); }); });
+  if (clTaxi.length && !confirm('⚠️ CenterLight 멤버가 택시 그룹에 있습니다: ' + clTaxi.join(', ') + '\nCenterLight 멤버는 택시를 탈 수 없습니다. 그래도 저장할까요?')) return;
   var entries = [];
 
   plan.farAssignments.forEach(function(g, i) {
