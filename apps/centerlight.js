@@ -326,6 +326,37 @@ function clCity(m){
   if(!c&&m&&m.zip)c=String(m.zip).trim();
   return c;
 }
+// 같은 차의 회차끼리 시간 순서 검사 → {회차ID: [경고, …]}
+//  오전: 다음 회차 첫 픽업이 앞 회차 센터 도착보다 빠름 / 센터 도착이 앞 회차보다 빠르거나 같음
+//  오후: 다음 회차 센터 출발이 앞 회차 마지막 집 하차보다 빠름 / 센터 출발이 앞 회차보다 빠르거나 같음
+//  시간이 없는 회차(CenterLight 멤버가 없는 회차 등)는 건너뛰고, 시간이 있는 앞 회차들과 비교
+function clRunSeqIssues(){
+  var S=CL_STATE,out={},groups={};
+  (S.runs||[]).forEach(function(x){
+    if(!x.info||!x.info.fleet||!x.info.n)return;
+    var k=x.dir+'|'+String(x.info.veh).replace(/\s+/g,'').toLowerCase();
+    (groups[k]=groups[k]||[]).push(x);
+  });
+  Object.keys(groups).forEach(function(k){
+    var prevCenter=null,prevDrop=null; // {t, label}
+    groups[k].sort(function(a,b){return a.info.n-b.info.n;}).forEach(function(x){
+      var rt=normTime((S.day.runs||{})[x.id]||''),msgs=[];
+      var times=x.mids.map(function(id){return clTripEff(x,id);}).filter(function(e){return e.res==='ride'&&e.t;}).map(function(e){return e.t;}).sort();
+      if(x.dir==='in'){
+        if(prevCenter&&times.length&&times[0]<prevCenter.t)msgs.push('첫 픽업 '+clTime12(times[0])+'이 '+prevCenter.label+' 센터 도착 '+clTime12(prevCenter.t)+'보다 빠름');
+        if(prevCenter&&rt&&rt<=prevCenter.t)msgs.push('센터 도착 '+clTime12(rt)+'이 '+prevCenter.label+' 도착 '+clTime12(prevCenter.t)+(rt===prevCenter.t?'과 같음':'보다 빠름'));
+      }else{
+        if(prevDrop&&rt&&rt<prevDrop.t)msgs.push('센터 출발 '+clTime12(rt)+'이 '+prevDrop.label+' 마지막 집 하차 '+clTime12(prevDrop.t)+'보다 빠름');
+        if(prevCenter&&rt&&rt<=prevCenter.t)msgs.push('센터 출발 '+clTime12(rt)+'이 '+prevCenter.label+' 출발 '+clTime12(prevCenter.t)+(rt===prevCenter.t?'과 같음':'보다 빠름'));
+        var last=times.length?times[times.length-1]:'';
+        if(last&&(!prevDrop||last>prevDrop.t))prevDrop={t:last,label:x.label};
+      }
+      if(rt&&(!prevCenter||rt>prevCenter.t))prevCenter={t:rt,label:x.label};
+      if(msgs.length)out[x.id]=msgs;
+    });
+  });
+  return out;
+}
 // 회차 순서: 오전 → 오후, 차량 순서(Van1 → Van2 → Minivan …), 같은 차는 1차 → 2차
 function clRunCompare(a,b){
   if(a.dir!==b.dir)return a.dir==='in'?-1:1;
@@ -456,10 +487,12 @@ function clRunsHTML(){
   var totalMis=S.runs.reduce(function(n,x){return n+clRunMismatch(x).length;},0);
   var head='<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><div style="font-weight:700;font-size:14px;flex:1">🚐 차량 회차 — 센터 시간 · 운행 메모지 입력</div>'
     +(totalMis?'<button class="btn-sm" style="color:#B35900" onclick="clAlignAll()">전부 차량 시간으로 맞추기 ('+totalMis+'명)</button>':'')
+    +(function(){var c=Object.keys(clRunSeqIssues()).length;return c?'<span style="font-size:12px;color:#B35900;font-weight:600">⏱️ 시간 순서 확인 '+c+'회차</span>':'';})()
     +'</div><div style="font-size:11px;color:#888;margin-bottom:8px">센터 시간은 Sign-In Sheet를 보고, 나머지는 기사가 운행 중에 적은 메모지를 보고 넣으세요. <b>결과·벨트는 기본값이 회색으로 들어가 있습니다</b> (출석·차량 이용 → 탑승·벨트 Y / 결석 → 결석 / 차량 미이용 → 혼자·가족). 메모지와 다른 것만 바꾸면 되고, 바꾼 값은 검은 글씨로 보입니다. 회차에 메모지 내용(시간 등)을 넣기 시작하면 그 회차의 빈칸 검사가 시작됩니다. "혼자·가족"을 고르면 그 멤버의 차량 미이용이 표시되고 교통 횟수가 줄어듭니다.</div>';
+  var seq=clRunSeqIssues();
   var cards=['in','out'].map(function(dir){
     return S.runs.filter(function(x){return x.dir===dir;}).map(function(x){
-      var mis=clRunMismatch(x),rt=S.day.runs[x.id]||'';
+      var mis=clRunMismatch(x),rt=S.day.runs[x.id]||'',sq=seq[x.id]||[];
       var rows=x.mids.map(function(id){
         var r=S.rows.find(function(rr){return rr.mid===id;});if(!r)return '';
         var own=clTrip(x.id,id),tr=clTripEff(x,id),k=clEsc(x.id)+'\',\''+clEsc(id),ride=tr.res==='ride';
@@ -477,6 +510,7 @@ function clRunsHTML(){
         +'<label style="font-size:12px">'+(dir==='in'?'센터 도착':'센터 출발')+' <input type="time" value="'+clEsc(rt)+'" onchange="clSetRunTime(\''+clEsc(x.id)+'\',this)" style="font-size:13px;width:105px"></label>'
         +'<label style="font-size:12px">사고 <input type="number" min="0" value="'+clEsc((S.day.runInc||{})[x.id]==null?'':S.day.runInc[x.id])+'" onchange="clRunIncSet(\''+clEsc(x.id)+'\',this.value)" style="font-size:12px;width:46px"></label>'
         +(mis.length?'<button class="btn-sm" style="color:#B35900" onclick="clAlignRun(\''+clEsc(x.id)+'\')">⚠️ 차량 시간과 다른 '+mis.length+'명 맞추기</button>':'')+'</div>'
+        +(sq.length?'<div style="margin-top:6px;padding:5px 8px;border-radius:6px;background:#FFF4E5;color:#B35900;font-size:12px">⏱️ 시간 순서 확인: '+sq.map(clEsc).join(' / ')+'</div>':'')
         +'<table style="border-collapse:collapse;width:100%;font-size:12px;margin-top:6px;table-layout:fixed"><tr style="color:#666;font-size:11px"><td style="width:36%">멤버</td><td style="width:14%">'+(dir==='in'?'집 픽업':'집 하차')+'</td><td style="width:15%">결과</td><td style="width:8%">벨트</td><td style="width:20%">N 사유·조치</td><td style="text-align:center;width:7%">지연</td></tr>'+rows+'</table></div>';
     }).join('');
   }).join('');
@@ -760,7 +794,8 @@ async function clPrintTripSheets(final){
     var miss=S.runs.filter(function(x){return !S.day.runs[x.id];}).length,pr=S.rows.filter(function(r){return r.problems.some(function(p){return /^(AM|PM) /.test(p)||/픽업|하차/.test(p);});}).length;
     // 메모지 내용을 하나도 넣지 않은 회차 (기본값만 찍혀 나감)
     var blank=S.runs.filter(function(x){return !clRunHasTrip(x.id)&&x.mids.some(function(id){var r=S.rows.find(function(rr){return rr.mid===id;});return r&&r.present;});}).length;
-    if((miss||pr||blank)&&!confirm('아직 확인할 것이 있습니다:\n'+(miss?'• 센터 시간이 없는 회차 '+miss+'개\n':'')+(blank?'• 메모지 내용을 아직 넣지 않은 회차 '+blank+'개 (탑승·벨트 Y 기본값만 인쇄됨)\n':'')+(pr?'• 차량 관련 "확인 필요" 멤버 '+pr+'명\n':'')+'\n그래도 최종 기록지를 인쇄할까요?'))return;
+    var seqN=Object.keys(clRunSeqIssues()).length;
+    if((miss||pr||blank||seqN)&&!confirm('아직 확인할 것이 있습니다:\n'+(miss?'• 센터 시간이 없는 회차 '+miss+'개\n':'')+(seqN?'• 같은 차의 앞 회차와 시간 순서가 맞지 않는 회차 '+seqN+'개\n':'')+(blank?'• 메모지 내용을 아직 넣지 않은 회차 '+blank+'개 (탑승·벨트 Y 기본값만 인쇄됨)\n':'')+(pr?'• 차량 관련 "확인 필요" 멤버 '+pr+'명\n':'')+'\n그래도 최종 기록지를 인쇄할까요?'))return;
   }
   var box=function(on){return on?'☒':'☐';};
   var runs=S.runs.slice().sort(clRunCompare);
