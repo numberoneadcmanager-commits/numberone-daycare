@@ -321,16 +321,16 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
 <script src="core/config.js?v=20261112mig1" defer></script>
 <script src="core/session.js?v=20261028sec1" defer></script>
 <script src="core/write_guard.js?v=20260930batch3" defer></script>
-<script src="core/api.js?v=20261208tr1" defer></script>
+<script src="core/api.js?v=20261210lg1" defer></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="core/state.js?v=20261028sec1" defer></script>
-<script src="core/utils.js?v=20261208mh1" defer></script>
+<script src="core/utils.js?v=20261210lg1" defer></script>
 <script src="core/history.js?v=20261208mh1" defer></script>
 <script src="data/members.js" defer></script>
 <script src="apps/dashboard.js?v=20260916design" defer></script>
 <script src="apps/attendance.js?v=20261208tr2" defer></script>
 <script src="apps/members.js?v=20261208mh1" defer></script>
-<script src="apps/logs.js?v=20261209inc1" defer></script>
+<script src="apps/logs.js?v=20261210lg1" defer></script>
 <script src="apps/incident_report.js?v=20261209inc2" defer></script>
 <script src="apps/centerlight_templates.js?v=20261206cl1" defer></script>
 <script src="apps/centerlight.js?v=20261209ts1" defer></script>
@@ -338,7 +338,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
 <script src="apps/visitor.js?v=20260921" defer></script>
 <script src="apps/billing.js?v=20261208tr1" defer></script>
 <script src="apps/workflow.js?v=20261208mh1" defer></script>
-<script src="core/app.js?v=20261208mh1" defer></script>
+<script src="core/app.js?v=20261210lg1" defer></script>
 <link rel="stylesheet" href="apps/dashboard.css?v=20260916design">
 <link rel="stylesheet" href="apps/council_tools.css?v=20260921">
 <script src="core/pdf-lib.min.js?v=1.17.1" defer></script>
@@ -699,10 +699,16 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
         <button class="btn-full" style="background:#FFEBEE;color:#FF3B30;border:none;border-radius:12px;padding:12px;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:10px" onclick="saveCancelLog()">🚫 캔슬 기록 저장</button>
 
         <div class="section-lbl" style="margin-top:16px">📋 트랜스포테이션 로그</div>
-        <div class="frow" style="margin-bottom:10px">
-          <div><div style="font-size:11px;color:#8E8E93;margin-bottom:3px">시작일</div><input type="date" class="fi" id="trp-from" onchange="renderTransportLog()"></div>
-          <div><div style="font-size:11px;color:#8E8E93;margin-bottom:3px">종료일</div><input type="date" class="fi" id="trp-to" onchange="renderTransportLog()"></div>
+        <div class="frow" style="margin-bottom:8px">
+          <div><div style="font-size:11px;color:#8E8E93;margin-bottom:3px">시작일</div><input type="date" class="fi" id="trp-from" onchange="loadTransportFromSheets()"></div>
+          <div><div style="font-size:11px;color:#8E8E93;margin-bottom:3px">종료일</div><input type="date" class="fi" id="trp-to" onchange="loadTransportFromSheets()"></div>
         </div>
+        <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px">
+          <input class="fi" id="trp-q" placeholder="🔍 멤버 이름 검색 (한글/영어)" oninput="renderTransportLog()" style="flex:1;min-width:0">
+          <button class="fpill" onclick="trpSetRange(0)">오늘</button>
+          <button class="fpill" onclick="trpSetRange(6)">최근 7일</button>
+        </div>
+        <div id="trp-status" style="font-size:12px;color:#8E8E93;margin-bottom:6px"></div>
         <div id="trp-view-toggle" style="display:flex;gap:6px;margin-bottom:10px">
           <button id="trp-view-group" class="fpill active" onclick="setTrpViewMode('group')">🚐 차량별</button>
           <button id="trp-view-person" class="fpill" onclick="setTrpViewMode('person')">👤 개인별 (Audit용)</button>

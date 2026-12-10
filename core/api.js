@@ -477,6 +477,8 @@ const SheetsAPI = {
   // ══════════════════════════════════════════════════════════
 
   async loadAll() {
+    // 날짜·시간 바로잡기 (core/utils.js normLogRows — 없는 화면에서는 그대로)
+    const _normLog = typeof normLogRows === 'function' ? normLogRows : function (x) { return x; };
     const [iR, aR, cR, authR, vR, coR, mhR] = await Promise.all([
       this.read('incident'),
       this.read('activity'),
@@ -488,9 +490,10 @@ const SheetsAPI = {
     ]);
     return WriteGuard.track({
       memberHistory: mhR && mhR.ok ? (mhR.data || []) : null,
-      incidents:  iR.ok ? (iR.data  || []) : [],
-      activities: aR.ok ? (aR.data  || []) : [],
-      cases:      cR.ok ? (cR.data  || []) : [],
+      incidents:  iR.ok ? _normLog(iR.data  || []) : [],
+      activities: aR.ok ? _normLog(aR.data  || []) : [],
+      cases:      cR.ok ? _normLog(cR.data  || []) : [],
+      loadErrors: [iR.ok ? '' : 'Incident', aR.ok ? '' : 'Activity', cR.ok ? '' : 'Case'].filter(Boolean),
       authList:   Array.isArray(authR) ? authR : [],
       visitorList: vR.ok ? (vR.data || []).map(function(r){
         return { id:String(r['ID']||''), date:String(r['날짜']||'').slice(0,10), time:String(r['시간']||''),

@@ -30,6 +30,22 @@ function now2() {
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 // 예전 형식 "오전 09:12" / "오후 3:05" / "9:05 AM" / "09:05:00" → "HH:MM" (알 수 없으면 '')
+// 시트가 날짜를 날짜+시간 값으로 돌려줄 때(2026-12-09T05:00:00.000Z) → '2026-12-09'
+//  (차량 기록 PDF의 trpISO와 같은 방식: 앞의 날짜 부분만 사용)
+function normDateISO(v) {
+  const s = String(v == null ? '' : v).trim();
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : s;
+}
+// Incident / Activity / Case 기록: 날짜·시간을 화면·검색에 맞는 형식으로 (같은 행 객체를 고침 → 저장용 원본 정보 유지)
+function normLogRows(rows) {
+  (rows || []).forEach(function (r) {
+    if (!r) return;
+    if (r['날짜'] != null) r['날짜'] = normDateISO(r['날짜']);
+    if (r['시간'] != null && String(r['시간']).trim()) r['시간'] = normTime(r['시간']) || String(r['시간']);
+  });
+  return rows || [];
+}
 function normTime(v) {
   const s = String(v == null ? '' : v).trim();
   if (!s) return '';

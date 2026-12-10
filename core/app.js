@@ -143,6 +143,11 @@ async function initSheets() {
   } catch (e) { document.getElementById('api-msg').textContent = '❌ ' + e.message; }
 }
 
+// 로그 시트를 못 불러왔을 때 빈 목록만 보이지 않게 알림
+function logLoadWarn(all) {
+  var bad = (all && all.loadErrors) || [];
+  if (bad.length) setTimeout(function () { alert('⚠️ ' + bad.join(', ') + ' 기록을 서버에서 불러오지 못했습니다.\n목록이 비어 보일 수 있습니다. 잠시 후 새로고침(Ctrl+Shift+R) 해주세요.'); }, 300);
+}
 async function loadAllData() {
   try {
     const members = await SheetsAPI.loadMembers();
@@ -168,6 +173,7 @@ async function loadAllData() {
     // 멤버 select 업데이트 (Sheets에서 멤버 로드 후)
     });
     refreshAllMSel();
+    logLoadWarn(all);
   } catch (e) { console.log('loadAllData error:', e); }
 }
 
@@ -229,6 +235,7 @@ async function loadFromSheets() {
     await settingsReady;
     // 사진은 화면을 연 뒤 loadSecondaryFromSheets()에서 불러온다 (로딩 화면 대기 시간 단축)
     hideLoadingOverlay();
+    logLoadWarn(all);
     return true;
   } catch (e) { hideLoadingOverlay(); console.log('Sheets load error:', e); return false; }
 }
