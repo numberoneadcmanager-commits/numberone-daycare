@@ -12,7 +12,7 @@ function showLog(tab) {
   if (tab === 'incident') renderIncidents();
   if (tab === 'activity') renderActivities();
   if (tab === 'caselog')  renderCases();
-  if (tab === 'transport') { trpEnsureRange(); renderTransportLog(); loadTransportFromSheets(); }
+  if (tab === 'transport') { trpEnsureRange(); renderTransportLog(); loadTransportFromSheets(); trpExtraInit(); }
 }
 
 // ── Incident ─────────────────────────────────────────────────
@@ -643,6 +643,11 @@ async function generateDispatchPlan() {
   if (excluded.absence.length) exclText.push('부재 ' + excluded.absence.length + '명(' + excluded.absence.map(function(e){ return e.m.kr + '·' + (_ATT_EXCL_LABEL[e.x.status] || e.x.status); }).join(', ') + ')');
   if (excluded.absent.length) exclText.push('결석 ' + excluded.absent.length + '명(' + excluded.absent.map(function(e){ return e.m.kr; }).join(', ') + ')');
   if (excluded.disenrolled.length) exclText.push('디스엔롤 ' + excluded.disenrolled.length + '명');
+  // ➕ 추가 운행으로 이미 모시는 멤버는 새 계획에서 뺌 (같은 사람을 두 번 배정하지 않게)
+  var extraIds = {};
+  (baseline || []).forEach(function(r) { if (r['그룹'] === '추가' && r['방향'] === direction) String(r['멤버ID목록'] || '').split(',').forEach(function(id) { id = id.trim(); if (id) extraIds[id] = 1; }); });
+  var extraSkip = todayMembers.filter(function(m) { return extraIds[m.id]; });
+  if (extraSkip.length) { todayMembers = todayMembers.filter(function(m) { return !extraIds[m.id]; }); exclText.push('추가 운행 ' + extraSkip.length + '명(' + extraSkip.map(function(m){ return m.kr; }).join(', ') + ')'); }
 
   if (!todayMembers.length) {
     statusEl.textContent = '⚠️ 해당 요일에 출석 예정인 멤버가 없어요';
@@ -1165,7 +1170,7 @@ async function saveDispatchToLog() {
   var statusEl = document.getElementById('disp-status');
 
   if(!Array.isArray(plan.baseline)){statusEl.textContent='최신 배차 계획을 다시 생성해주세요.';return;}
-  var old=plan.baseline.filter(function(r){return r['방향']===direction&&r['그룹']!=='캔슬';}),byId={};old.forEach(function(r){byId[String(r.ID)]=r;});
+  var old=plan.baseline.filter(function(r){return r['방향']===direction&&r['그룹']!=='캔슬'&&r['그룹']!=='추가';}),byId={};old.forEach(function(r){byId[String(r.ID)]=r;});
   var ids=new Set(entries.map(function(r){return String(r.ID);}));
   var items=entries.map(function(r){return {action:'upsert',key:'ID',value:r.ID,data:r,expectedToken:byId[r.ID]?byId[r.ID]._writeToken:null};});
   old.forEach(function(r){if(!ids.has(String(r.ID)))items.push({action:'delete',id:r.ID,expectedToken:r._writeToken});});
@@ -1181,6 +1186,97 @@ async function saveDispatchToLog() {
 // ══════════════════════════════════════════════════════════════
 // 🚫 당일 캔슬 — 배차됐지만 아침에 못 나오는 경우 (예외만 기록해서 용량 최소화)
 // ══════════════════════════════════════════════════════════════
+// ── ➕ 추가 운행: 이미 저장된 배차는 그대로 두고 회차 한 건만 더함 (늦게 오는 분 · 따로 모시는 분) ──
+//  등원: 그 차의 마지막 회차 다음 / 하원: 다른 회차보다 먼저(조퇴 등) 또는 마지막
+//  '그룹'=추가 → 배차를 다시 저장해도 지워지지 않음(캔슬처럼), 새 배차 계획에서는 그 멤버를 뺌
+var _trpExtraIds = [];
+function trpExtraInit() {
+  var sel = document.getElementById('xtra-veh');
+  if (!sel) return;
+  var cur = sel.value;
+  sel.innerHTML = '<option value="">차량 선택</option>'
+    + VEHICLE_FLEET.map(function(v) { return '<option value="' + trpEsc(v.label) + '">' + trpEsc(trpCleanVehicle(v.label)) + '</option>'; }).join('')
+    + '<option value="__taxi">택시 (CenterLight 멤버 불가)</option>';
+  if (cur) sel.value = cur;
+  trpExtraDirChanged();
+  trpExtraRenderChips();
+}
+function trpExtraDirChanged() {
+  var pm = ((document.getElementById('xtra-dir') || {}).value) === '하원', box = document.getElementById('xtra-pm-order');
+  if (box) box.style.display = pm ? 'block' : 'none';
+  trpExtraGuessDriver();
+}
+// 그날 같은 방향 그 차의 기존 운전자를 기본값으로
+function trpExtraGuessDriver() {
+  var veh = (document.getElementById('xtra-veh') || {}).value, dir = (document.getElementById('xtra-dir') || {}).value, el = document.getElementById('xtra-driver');
+  if (!el || el.value.trim() || !veh || veh === '__taxi') return;
+  var iso = (document.getElementById('disp-date') || {}).value || todayISO;
+  var hit = TRANSPORT_LOG.filter(function(t) { return trpISO(t['날짜']) === iso && t['방향'] === dir && t['그룹'] !== '캔슬' && trpVehicleInfo(t['차량'], '-').base === veh; });
+  var d = hit.length ? trpVehicleInfo(hit[hit.length - 1]['차량'], trpDriverName(hit[hit.length - 1]['운전자'])).driver : '';
+  if (d) el.value = d;
+}
+function trpExtraAdd(m) {
+  if (m && _trpExtraIds.indexOf(String(m.id)) < 0) _trpExtraIds.push(String(m.id));
+  setTimeout(function() { resetMSel('xtra'); trpExtraRenderChips(); }, 0);
+}
+function trpExtraRemove(id) { _trpExtraIds = _trpExtraIds.filter(function(x) { return x !== String(id); }); trpExtraRenderChips(); }
+function trpExtraRenderChips() {
+  var box = document.getElementById('xtra-chips'); if (!box) return;
+  box.innerHTML = _trpExtraIds.length ? _trpExtraIds.map(function(id) {
+    var m = MEMBERS.find(function(x) { return x.id === id; });
+    return '<span style="display:inline-flex;align-items:center;gap:4px;background:#F2F2F7;border-radius:6px;padding:3px 8px;margin:2px;font-size:12px"><span style="' + (m ? _dispInsStyle(m) : '') + '">' + trpEsc(m ? m.kr : id) + '</span>'
+      + '<button type="button" onclick="trpExtraRemove(\'' + trpEsc(id) + '\')" style="border:none;background:none;color:#FF3B30;cursor:pointer;padding:0">✕</button></span>';
+  }).join('') : '<span style="font-size:12px;color:#8E8E93">태울 멤버를 위에서 검색해 눌러 추가하세요 (여러 명 가능)</span>';
+}
+async function saveExtraTrip() {
+  var iso = (document.getElementById('disp-date') || {}).value || todayISO;
+  var dir = (document.getElementById('xtra-dir') || {}).value || '등원';
+  var veh = (document.getElementById('xtra-veh') || {}).value || '';
+  var driver = ((document.getElementById('xtra-driver') || {}).value || '').trim();
+  var memo = ((document.getElementById('xtra-memo') || {}).value || '').trim();
+  var ord = ((document.querySelector('input[name="xtra-ord"]:checked') || {}).value) || 'first';
+  var ids = _trpExtraIds.slice(), taxi = veh === '__taxi';
+  if (!veh) { alert('차량을 골라주세요.'); return; }
+  if (!ids.length) { alert('태울 멤버를 추가해주세요. (검색 후 목록에서 이름을 눌러주세요)'); return; }
+  var ms = ids.map(function(id) { var m = MEMBERS.find(function(x) { return x.id === id; }); return m && typeof memberOn === 'function' ? memberOn(m, iso) : m; });
+  if (taxi) {
+    var cl = ms.filter(function(m) { return m && m.ins === 'CLP'; });
+    if (cl.length) { alert('⚠️ ' + cl.map(function(m) { return m.kr; }).join(', ') + '님은 CenterLight 멤버라 택시를 탈 수 없습니다.\n우리 차량을 골라주세요.'); return; }
+  }
+  var btn = document.getElementById('xtra-save'); if (btn) btn.disabled = true;
+  try {
+    // 그날 그 방향 배차를 서버에서 새로 읽어 회차 순서·중복 확인
+    var res = await SheetsAPI.readByDate('transportation', iso);
+    if (!res || !res.ok || !Array.isArray(res.data)) throw new Error('그날 배차를 확인하지 못했습니다.');
+    var recs = res.data.filter(function(r) { return trpISO(r['날짜']) === iso && r['방향'] === dir && r['그룹'] !== '캔슬'; });
+    var dup = ids.filter(function(id) { return recs.some(function(r) { return String(r['멤버ID목록'] || '').split(',').map(function(x) { return x.trim(); }).indexOf(id) >= 0; }); });
+    if (dup.length && !confirm(dup.map(function(id) { var m = MEMBERS.find(function(x) { return x.id === id; }); return m ? m.kr : id; }).join(', ') + '님은 이미 이 날 ' + dir + ' 배차에 들어 있습니다.\n그래도 추가 운행에 넣을까요? (원래 배차에서 빼려면 다음에 배차를 다시 저장할 때 정리하세요)')) return;
+    var nums = recs.map(function(r) { var m = String(r['차량'] || '').match(/^(\d+)\s*차/); return m ? +m[1] : null; }).filter(function(n) { return n != null; });
+    var maxN = nums.length ? Math.max.apply(null, nums) : 1;
+    var label = taxi ? '택시 (추가)'
+      : dir === '등원' ? (maxN + 1) + '차 (' + veh + ', 추가)'
+      : (ord === 'last' ? '최종+ (' + veh + ', 추가)' : '0차 (' + veh + ', 추가)');
+    var names = ms.map(function(m, i) { return m ? m.kr : ids[i]; });
+    var vehName = taxi ? '택시' : trpCleanVehicle(veh);
+    if (!confirm(iso + ' ' + dir + ' 추가 운행\n차량: ' + vehName + (driver ? ' · ' + driver : '') + (dir === '하원' && !taxi ? ' (' + (ord === 'last' ? '마지막' : '다른 회차보다 먼저') + ')' : '') + '\n멤버: ' + names.join(', ') + '\n\n저장할까요? (기존 배차는 그대로 둡니다)')) return;
+    var entry = {
+      'ID': 'TRP' + iso.replace(/-/g, '') + '_' + dir + '_extra_' + Date.now(),
+      '날짜': iso, '방향': dir, '차량': label, '운전자': taxi ? '' : driver,
+      '그룹': '추가', '인원수': ids.length,
+      '멤버ID목록': ids.join(','), '멤버명단': names.join(','),
+      '메모': memo, '작성자': '', '작성시각': new Date().toLocaleString('ko-KR'),
+    };
+    await SheetsAPI.post({ action: 'append', sheet: 'transportation', data: entry });
+    _trpExtraIds = []; trpExtraRenderChips();
+    ['xtra-memo'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = ''; });
+    alert('✅ 추가 운행 저장됨 — ' + vehName + ' · ' + names.join(', '));
+    trpEnsureCovers(iso);
+    loadTransportFromSheets();
+  } catch (e) {
+    alert('❌ 저장 실패: ' + (e.message || e));
+  } finally { if (btn) btn.disabled = false; }
+}
+
 function filterCancelMemberList() { filterMSel('cancel'); }
 
 async function saveCancelLog() {
@@ -1314,7 +1410,7 @@ function renderTransportLog() {
       var iso = trpISO(t['날짜']);
       riders.get(t).forEach(function (r) {
         if (!_trpMatch(r, q)) return;
-        rows.push({ date: iso, dir: t['방향'], r: r, vehicle: t['그룹'] === '캔슬' ? '🚫 캔슬' + (t['메모'] ? ' — ' + t['메모'] : '') : vehLabel(t), driver: t['그룹'] === '캔슬' ? '' : t['운전자'] });
+        rows.push({ date: iso, dir: t['방향'], r: r, vehicle: t['그룹'] === '캔슬' ? '🚫 캔슬' + (t['메모'] ? ' — ' + t['메모'] : '') : vehLabel(t) + (t['그룹'] === '추가' ? ' (추가)' : ''), driver: t['그룹'] === '캔슬' ? '' : t['운전자'] });
       });
     });
     if (!rows.length) { listEl.innerHTML = '<div class="empty-msg">기록 없음</div>'; return; }
@@ -1353,7 +1449,7 @@ function renderTransportLog() {
         + '<span style="' + (r.m ? _dispInsStyle(r.m) : '') + '">' + esc(r.kr) + '</span></span>';
     }).join('');
     html += '<div class="log-card" style="padding:8px 10px;margin-bottom:6px">'
-      + '<div class="log-top"><div class="log-name">' + (isCancel ? '<span class="badge b-red">🚫 당일 캔슬</span>' : '🚐 ' + esc(vehLabel(t) || '—'))
+      + '<div class="log-top"><div class="log-name">' + (isCancel ? '<span class="badge b-red">🚫 당일 캔슬</span>' : '🚐 ' + esc(vehLabel(t) || '—') + (t['그룹'] === '추가' ? ' <span class="badge" style="background:#E1F5EE;color:#0F6E56">➕ 추가 운행</span>' : ''))
       + (isCancel ? '' : ' <span style="font-size:11px;color:#8E8E93;font-weight:500">· ' + esc(t['운전자'] || '운전자 —') + '</span>') + '</div>'
       + (isCancel ? '' : '<span class="badge b-blue">' + rs.length + '명</span>') + '</div>'
       + '<div style="margin-top:2px">' + chips + '</div>'
@@ -1394,7 +1490,7 @@ function trpSpacedVehicle(v){return String(v||'').replace(/^([A-Za-z]+)(\d+)$/,'
 function trpVehicleSortKey(v){var s=String(v||'').replace(/\s+/g,'').toLowerCase(),n=+((s.match(/(\d+)$/)||[])[1]||0);return {r:/^van/.test(s)?0:/^minivan/.test(s)?1:/^(택시|taxi)/.test(s)?3:2,n:n,s:s};}
 function trpCompareVehicles(a,b){var x=trpVehicleSortKey(a),y=trpVehicleSortKey(b);return x.r-y.r||x.n-y.n||(x.s<y.s?-1:x.s>y.s?1:0);}
 // 저장된 배차 이름의 하루 전체 순서: "3차 (Van2)"=3 · 등원 원거리(번호 없음)=맨 앞 · "최종 (…)"/하원 원거리=맨 끝
-function trpRunOrder(raw,dir){raw=String(raw||'').trim();var m=raw.match(/^(\d+)\s*차/);if(m)return +m[1];if(/^최종/.test(raw))return 9999;return dir==='하원'?9999:1;}
+function trpRunOrder(raw,dir){raw=String(raw||'').trim();var m=raw.match(/^(\d+)\s*차/);if(m)return +m[1];if(/^최종\+/.test(raw))return 10000;if(/^최종/.test(raw))return 9999;return dir==='하원'?9999:1;}
 // 차량별 회차 번호 (그날·같은 방향·같은 차 안에서 1차, 2차 …)
 //  저장된 배차 기록("3차 (Van2)")은 그대로 두고 화면·인쇄 이름만 바꾼다
 //  items: [{raw:'3차 (Van2)', dir:'등원', date:'2026-12-08'}] → 같은 순서로 [{veh:'Van2', n:2, …}]

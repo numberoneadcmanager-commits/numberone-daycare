@@ -198,6 +198,7 @@ var MSEL_CONF = {
   ab:     { s: 'ab-member-search',   l: 'ab-member-sel',   activeOnly: true },
   auth:   { s: 'auth-member-search', l: 'auth-member-sel', activeOnly: true, onPick: function(m){ if (typeof authApplyMemberDays === 'function') authApplyMemberDays(m); } },
   cancel: { s: 'cancel-msearch',     l: 'cancel-msel',     activeOnly: true },
+  xtra:   { s: 'xtra-msearch',       l: 'xtra-msel',       activeOnly: true, onPick: function(m){ if (typeof trpExtraAdd === 'function') trpExtraAdd(m); } },
 };
 function _mselIn(px){ return document.getElementById((MSEL_CONF[px] || {}).s || (px + '-msearch')); }
 function _mselList(px){ return document.getElementById((MSEL_CONF[px] || {}).l || (px + '-msel')); }
