@@ -94,9 +94,7 @@ function autoFormatDate(input) {
   else if (v.length >= 2) input.value = v.slice(0,2) + '/' + v.slice(2);
 }
 
-// ── 출결 기록 접근 ────────────────────────────────────────────
-function getRec(iso)            { return allR[iso] || {}; }
-function setRec(iso, mid, data) { if (!allR[iso]) allR[iso] = {}; allR[iso][mid] = data; }
+// ── 출결 기록 접근: getRec / setRec 는 apps/attendance.js 한 곳에만 있음 (QA-007 — 예전 중복 정의 삭제) ──
 
 // ── 멤버 상태 ─────────────────────────────────────────────────
 function isActive(m) { return !m.status || m.status === 'active'; }

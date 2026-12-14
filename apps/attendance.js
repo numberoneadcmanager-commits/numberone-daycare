@@ -171,7 +171,7 @@ function renderAttBulkResult(){
   var box=document.getElementById('att-bulk-result');if(!box)return;box.textContent='';
   var r=_attBulkResult;if(!r||r.iso!==toISO(curDate)){box.hidden=true;return;}box.hidden=false;
   var title=document.createElement('strong');title.textContent=r.busy?'⏳ 출결 처리 중 · '+r.processed+'/'+r.total:r.verified?'출결 서버 확인 완료':'출결 서버 재확인 필요';box.appendChild(title);
-  var text=document.createElement('p');text.textContent=r.busy?'저장 결과를 확인하고 있습니다.':r.verified?'출석 확인 '+r.confirmed+'명 · 다른 상태로 기록됨 '+r.other+'명 · 미확정 '+r.failed.length+'명':'저장 응답 성공 '+r.saved+'명. 서버 조회에 실패하여 나머지 결과를 확정하지 않았습니다.';box.appendChild(text);
+  var text=document.createElement('p');text.textContent=r.busy?'저장 결과를 확인하고 있습니다.':r.verified?'출석 확인 '+r.confirmed+'명 · 다른 상태로 기록됨 '+r.other+'명'+(r.period?' · 기간 부재로 제외 '+r.period+'명':'')+' · 미확정 '+r.failed.length+'명':'저장 응답 성공 '+r.saved+'명. 서버 조회에 실패하여 나머지 결과를 확정하지 않았습니다.';box.appendChild(text);
   if(!r.busy&&r.failed.length){var list=document.createElement('ul');r.failed.forEach(function(x){var li=document.createElement('li');li.textContent=x.name+' — '+x.error;list.appendChild(li);});box.appendChild(list);}
   if(!r.busy&&(r.failed.length||!r.verified)){var retry=document.createElement('button');retry.type='button';retry.className='btn-sm';retry.textContent=r.verified?'미확정 대상만 재시도':'서버 재확인 후 재시도';retry.onclick=retryFailedAttendance;box.appendChild(retry);}
 }
@@ -184,7 +184,7 @@ async function runAttendanceBulk(retry){
   if(!candidates.length){alert('확정할 대상이 없습니다.');return;}
   if(!confirm(candidates.length+'명의 최신 서버 상태를 확인하고 미확정인 사람만 출석으로 저장할까요?'))return;
   _attBulkBusy=true;
-  var result={iso:iso,total:candidates.length,processed:0,busy:true,saved:0,confirmed:0,other:0,verified:false,failed:[],targets:candidates};_attBulkResult=result;renderAtt();
+  var result={iso:iso,total:candidates.length,processed:0,busy:true,saved:0,confirmed:0,other:0,period:0,verified:false,failed:[],targets:candidates};_attBulkResult=result;renderAtt();
   try{
     if(!await loadAttFromSheets(iso,{bulk:true,quiet:true})){
       result.failed=candidates.map(function(m){return {id:m.id,name:m.kr,error:'서버 조회 실패 — 저장하지 않음'};});return;
@@ -208,6 +208,8 @@ async function runAttendanceBulk(retry){
       result.failed=[];candidates.forEach(function(m){var status=(getRec(iso)[m.id]||{}).status;
         if(status==='in'||status==='late')result.confirmed++;
         else if(status)result.other++;
+        // 확정 도중 새로 확인된 여행·입원·휴가 기간 → 정상 제외 (미확정·재시도 대상 아님) (QA-006)
+        else if(_attExcl[iso]&&attPeriodOf(iso,m.id))result.period++;
         else result.failed.push(failedById[m.id]||{id:m.id,name:m.kr,error:'서버에 미확정 상태로 남아 있습니다.'});
       });
     }else{

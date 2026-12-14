@@ -569,6 +569,7 @@ function openMemberEdit(mid) {
   updateHcWeeklyTotal();
   document.getElementById('me-start-wrap').style.display = 'none';
   document.getElementById('me-eff-wrap').style.display = 'block'; document.getElementById('me-eff').value = todayISO;
+  { const box = document.getElementById('me-eff-last'); if (box) box.innerHTML = typeof mhSummaryHTML === 'function' ? mhSummaryHTML(m.id) : ''; }
 
   openOv('ov-medit');
 }

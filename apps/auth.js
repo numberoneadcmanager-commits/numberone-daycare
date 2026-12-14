@@ -10,12 +10,29 @@ function _cleanAuthDate(d) {
   return m ? m[1] : String(d).slice(0, 10);
 }
 
+// 날짜를 엄격하게 읽음: 'YYYY-MM-DD…' 또는 'MM/DD/YYYY' → 실제 있는 달력 날짜만 'YYYY-MM-DD', 아니면 '' (QA-005)
+function _authParseDate(v) {
+  var s = String(v == null ? '' : v).trim(), y, mo, d, m;
+  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) { y = +m[3]; mo = +m[1]; d = +m[2]; }
+  else return '';
+  var t = new Date(Date.UTC(y, mo - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return '';
+  return t.toISOString().slice(0, 10);
+}
+// 달력 날짜 차이 (일) — 서머타임과 관계없이 정확히
+function _authDayDiff(fromISO, toISO) {
+  var a = fromISO.split('-').map(Number), b = toISO.split('-').map(Number);
+  return Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000);
+}
+function _authTodayISO() { return new Date().toLocaleDateString('sv-SE'); }
+// 'active' | 'soon' | 'expired' | 'invalid'(만료일을 날짜로 읽을 수 없음 → 확인 필요) | 수동 상태(hold 등)
 function authStatus(endDate, manualStatus) {
   if (manualStatus && manualStatus !== 'Active') return manualStatus.toLowerCase();
-  endDate = _cleanAuthDate(endDate);
-  if (!endDate) return 'active';
-  var today = new Date(); today.setHours(0,0,0,0);
-  var diff  = Math.floor((new Date(endDate + 'T00:00:00') - today) / 86400000);
+  if (endDate == null || String(endDate).trim() === '') return 'active'; // 만료일 없음: 예전과 같이 유효로 봄
+  var end = _authParseDate(endDate);
+  if (!end) return 'invalid';
+  var diff = _authDayDiff(_authTodayISO(), end);
   if (diff < 0)   return 'expired';
   if (diff <= 30) return 'soon';
   return 'active';
@@ -75,8 +92,9 @@ function authStatusBadge(a) {
 function _authStatusBadgeBase(a) {
   var s    = authStatus(a.endDate,a.status);
   if (s === 'expired' && authCurrentReplacement(a,AUTH_LIST)) s = 'replaced';
-  var cleanEnd = _cleanAuthDate(a.endDate);
-  var diff = Math.floor((new Date(cleanEnd+'T00:00:00') - new Date().setHours(0,0,0,0)) / 86400000);
+  var cleanEnd = _authParseDate(a.endDate);
+  var diff = cleanEnd ? _authDayDiff(_authTodayISO(), cleanEnd) : 0;
+  if (s === 'invalid')  return '<span class="badge b-warn">⚠️ 만료일 확인 필요 (' + String(a.endDate || '').slice(0, 20).replace(/[<>&"]/g, '') + ')</span>';
   if (s === 'replaced') return '<span class="badge" style="background:#F1F4F8;color:#617087">새 AUTH로 대체됨 · 이전 이력</span>';
   if (s === 'hold')     return '<span class="badge b-warn">⏸️ Hold</span>';
   if (s === 'modified') return '<span class="badge b-warn">🔄 Modified</span>';
@@ -120,7 +138,7 @@ function renderAuthList() {
   });
 
   // 통계
-  var counts = { active:0, hold:0, soon:0, expired:0 };
+  var counts = { active:0, hold:0, soon:0, expired:0, invalid:0 };
   AUTH_LIST.forEach(function(a) {
     var s = authDisplayStatus(a);
     if(s==='replaced')return;
@@ -133,7 +151,7 @@ function renderAuthList() {
   el = document.getElementById('auth-exp');    if (el) el.textContent = counts.expired;
   el = document.getElementById('auth-hold');   if (el) el.textContent = counts.hold;
 
-  updateAuthAlert(counts.soon, counts.expired);
+  updateAuthAlert(counts.soon, counts.expired, counts.invalid);
 
   // 만료일 오름차순 정렬
   list.sort(function(a, b) { return (a.endDate || '') < (b.endDate || '') ? -1 : 1; });
@@ -146,7 +164,7 @@ function renderAuthList() {
     var mname  = m ? (m.kr + ' ' + m.en) : '(알 수 없음)';
     var s      = authDisplayStatus(a);
     var border = s === 'expired' ? 'border:1.5px solid #FF3B30' :
-                 s === 'soon'    ? 'border:1.5px solid #FF9500' :
+                 s === 'soon' || s === 'invalid' ? 'border:1.5px solid #FF9500' :
                  s === 'hold'    ? 'border:1.5px solid #5856D6' : '';
 
     // 출석요일 vs Auth요일 불일치 체크
@@ -466,6 +484,7 @@ async function saveAuth() {
   var startDate = parseDate(startRaw);
   var endDate   = parseDate(endRaw);
   if (!startDate || !endDate) { alert('날짜 형식이 맞지 않아요 (MM/DD/YYYY)'); return; }
+  if (!_authParseDate(startDate) || !_authParseDate(endDate)) { alert('달력에 없는 날짜예요 (예: 02/30). 시작일·만료일을 확인해주세요 (MM/DD/YYYY)'); return; }
 
   var editId = (document.getElementById('auth-edit-id') || {}).value;
 
@@ -530,15 +549,17 @@ async function deleteAuth(id) {
 }
 
 // ── Auth 만료 경고 (대시보드용) ──────────────────────────────
-function updateAuthAlert(soon, expired) {
+function updateAuthAlert(soon, expired, invalid) {
   var el = document.getElementById('ds-auth-alert');
   if (!el) return;
-  if (!soon && !expired) { el.style.display = 'none'; return; }
+  if (!soon && !expired && !invalid) { el.style.display = 'none'; return; }
   el.style.display = 'block';
   el.innerHTML = '<div class="dt-alert-title"><span class="dt-icon dt-amber" aria-hidden="true">🔑</span><strong>AUTH 알림</strong><button type="button" class="dt-button dt-link" onclick="goTab(\'authorization\',null)">전체 보기 ↗</button></div>'
     + '<div class="dt-alert-counts">'
     + '<button type="button" class="dt-alert-item dt-red" onclick="goTab(\'authorization\',null)"><span>만료</span><strong>'+Number(expired||0)+'<small>건</small></strong><span aria-hidden="true">›</span></button>'
-    + '<button type="button" class="dt-alert-item dt-amber" onclick="goTab(\'authorization\',null)"><span>30일 내 만료</span><strong>'+Number(soon||0)+'<small>건</small></strong><span aria-hidden="true">›</span></button></div>';
+    + '<button type="button" class="dt-alert-item dt-amber" onclick="goTab(\'authorization\',null)"><span>30일 내 만료</span><strong>'+Number(soon||0)+'<small>건</small></strong><span aria-hidden="true">›</span></button>'
+    + (invalid ? '<button type="button" class="dt-alert-item dt-amber" onclick="goTab(\'authorization\',null)"><span>만료일 확인 필요</span><strong>'+Number(invalid)+'<small>건</small></strong><span aria-hidden="true">›</span></button>' : '')
+    + '</div>';
 }
 
 // ── 요일 자동채우기 ───────────────────────────────────────────
@@ -612,7 +633,8 @@ async function calcAuthUsage(authId, btn) {
     var pct = total > 0 ? Math.round(used / total * 100) : 0;
 
     // 남은 기간 계산
-    var daysLeft = Math.max(0, Math.floor((new Date(_cleanAuthDate(a.endDate)+'T00:00:00') - new Date(today+'T00:00:00')) / 86400000));
+    var endISO = _authParseDate(a.endDate);
+    var daysLeft = endISO ? Math.max(0, _authDayDiff(today, endISO)) : 0;
 
     var color = pct >= 90 ? '#FF3B30' : pct >= 70 ? '#FF9500' : '#34C759';
     var unit = a.qtyUnit || (a.serviceType === 'Transportation' ? 'Trip' : 'Day');

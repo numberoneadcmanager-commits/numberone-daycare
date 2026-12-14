@@ -1206,14 +1206,22 @@ function trpExtraDirChanged() {
   if (box) box.style.display = pm ? 'block' : 'none';
   trpExtraGuessDriver();
 }
-// 그날 같은 방향 그 차의 기존 운전자를 기본값으로
+// 그날 같은 방향 그 차의 기존 운전자를 기본값으로 (QA-003)
+//  · 자동으로 넣은 값은 차량·방향·날짜가 바뀌면 다시 계산 (없으면 비움)
+//  · 직원이 직접 고친 값은 그대로 두고, 저장 확인창에서 한 번 더 보여줌
+var _trpExtraAutoDriver = '';
 function trpExtraGuessDriver() {
   var veh = (document.getElementById('xtra-veh') || {}).value, dir = (document.getElementById('xtra-dir') || {}).value, el = document.getElementById('xtra-driver');
-  if (!el || el.value.trim() || !veh || veh === '__taxi') return;
-  var iso = (document.getElementById('disp-date') || {}).value || todayISO;
-  var hit = TRANSPORT_LOG.filter(function(t) { return trpISO(t['날짜']) === iso && t['방향'] === dir && t['그룹'] !== '캔슬' && trpVehicleInfo(t['차량'], '-').base === veh; });
-  var d = hit.length ? trpVehicleInfo(hit[hit.length - 1]['차량'], trpDriverName(hit[hit.length - 1]['운전자'])).driver : '';
-  if (d) el.value = d;
+  if (!el) return;
+  var cur = el.value.trim();
+  if (cur && cur !== _trpExtraAutoDriver) return; // 직접 입력한 값
+  var d = '';
+  if (veh && veh !== '__taxi') {
+    var iso = (document.getElementById('disp-date') || {}).value || todayISO;
+    var hit = TRANSPORT_LOG.filter(function(t) { return trpISO(t['날짜']) === iso && t['방향'] === dir && t['그룹'] !== '캔슬' && trpVehicleInfo(t['차량'], '-').base === veh; });
+    d = hit.length ? trpVehicleInfo(hit[hit.length - 1]['차량'], trpDriverName(hit[hit.length - 1]['운전자'])).driver : '';
+  }
+  el.value = d; _trpExtraAutoDriver = d;
 }
 function trpExtraAdd(m) {
   if (m && _trpExtraIds.indexOf(String(m.id)) < 0) _trpExtraIds.push(String(m.id));
@@ -1229,10 +1237,12 @@ function trpExtraRenderChips() {
   }).join('') : '<span style="font-size:12px;color:#8E8E93">태울 멤버를 위에서 검색해 눌러 추가하세요 (여러 명 가능)</span>';
 }
 async function saveExtraTrip() {
+  trpExtraGuessDriver(); // 자동값이면 지금 고른 차량·방향·날짜로 다시 맞춤
   var iso = (document.getElementById('disp-date') || {}).value || todayISO;
   var dir = (document.getElementById('xtra-dir') || {}).value || '등원';
   var veh = (document.getElementById('xtra-veh') || {}).value || '';
   var driver = ((document.getElementById('xtra-driver') || {}).value || '').trim();
+  var driverNote = !driver ? ' · 운전자 없음' : ' · ' + driver + (driver === _trpExtraAutoDriver ? ' (그날 이 차 기사 — 자동)' : ' (직접 입력 — 이 차 기사가 맞는지 확인)');
   var memo = ((document.getElementById('xtra-memo') || {}).value || '').trim();
   var ord = ((document.querySelector('input[name="xtra-ord"]:checked') || {}).value) || 'first';
   var ids = _trpExtraIds.slice(), taxi = veh === '__taxi';
@@ -1258,7 +1268,7 @@ async function saveExtraTrip() {
       : (ord === 'last' ? '최종+ (' + veh + ', 추가)' : '0차 (' + veh + ', 추가)');
     var names = ms.map(function(m, i) { return m ? m.kr : ids[i]; });
     var vehName = taxi ? '택시' : trpCleanVehicle(veh);
-    if (!confirm(iso + ' ' + dir + ' 추가 운행\n차량: ' + vehName + (driver ? ' · ' + driver : '') + (dir === '하원' && !taxi ? ' (' + (ord === 'last' ? '마지막' : '다른 회차보다 먼저') + ')' : '') + '\n멤버: ' + names.join(', ') + '\n\n저장할까요? (기존 배차는 그대로 둡니다)')) return;
+    if (!confirm(iso + ' ' + dir + ' 추가 운행\n차량: ' + vehName + (taxi ? '' : driverNote) + (dir === '하원' && !taxi ? ' (' + (ord === 'last' ? '마지막' : '다른 회차보다 먼저') + ')' : '') + '\n멤버: ' + names.join(', ') + '\n\n저장할까요? (기존 배차는 그대로 둡니다)')) return;
     var entry = {
       'ID': 'TRP' + iso.replace(/-/g, '') + '_' + dir + '_extra_' + Date.now(),
       '날짜': iso, '방향': dir, '차량': label, '운전자': taxi ? '' : driver,

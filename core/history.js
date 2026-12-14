@@ -84,6 +84,30 @@ function mhValueText(field, value) {
   if (field === 'enroll') return value === 'active' ? '등록' : value === 'disenrolled' ? '탈퇴' : '등록 전';
   return value || '(없음)';
 }
+// 정보 수정 화면용 요약: 가장 최근에 적용된 변경(같은 적용일의 항목 모두, 바꾸기 전 → 후) + 예정된 변경
+function mhSummaryHTML(mid) {
+  var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var today = todayISO, m = (typeof MEMBERS !== 'undefined' ? MEMBERS : []).find(function (x) { return String(x.id) === String(mid); });
+  var past = MEMBER_HIST.filter(function (h) { return h.mid === String(mid) && h.from && h.from <= today; });
+  var html = '';
+  if (past.length) {
+    var last = past.reduce(function (a, h) { return h.from > a ? h.from : a; }, '');
+    var items = past.filter(function (h) { return h.from === last; }).map(function (h) {
+      var rows = mhRows(mid, h.field), i = rows.indexOf(h), prev = null;
+      for (var j = i - 1; j >= 0; j--) { if (rows[j] !== h) { prev = rows[j]; break; } }
+      return '<b>' + esc(MH_LABEL[h.field] || h.field) + '</b> (' + (prev ? esc(mhValueText(h.field, prev.value)) + ' → ' : '') + esc(mhValueText(h.field, h.value)) + ')'
+        + (h.by ? ' <span style="color:#8E8E93">· ' + esc(h.by) + '</span>' : '');
+    });
+    html += '<div>🕘 <b>최근 변경: ' + esc(last) + '</b> — ' + items.join(' / ') + '</div>';
+  } else {
+    html += '<div style="color:#8E8E93">🕘 적용일이 있는 변경 기록이 아직 없습니다.</div>';
+  }
+  var future = m ? memberFutureChanges(m, today) : [];
+  future.forEach(function (h) {
+    html += '<div style="color:#B35900">⏳ <b>' + esc(h.from) + '부터</b> ' + esc(MH_LABEL[h.field] || h.field) + ' 변경 예정 (→ ' + esc(mhValueText(h.field, h.value)) + ')</div>';
+  });
+  return html;
+}
 // 멤버 시트 값 → 이력 값
 function mhValueOf(m, field) {
   if (field === 'days') return (m.days || []).join(',');

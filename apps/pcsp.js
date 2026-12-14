@@ -870,7 +870,7 @@ async function savePCSPFull(){
     var result;
     try{result=await wfPersist(signed?'finalize':'ready');}
     catch(e){alert('저장하지 못했습니다: '+e.message+'\n서명 후 실패했다면 목록의 PDF 재시도를 이용해주세요.');return;}
-    alert(result.status==='완료'?'최종 PDF와 목록 저장 완료':'서명대기로 저장했습니다. 다른 기기에서 이어서 서명할 수 있습니다.');
+    alert(pcspSaveStatusMessage(result));
     _wfSavedExit=true;
     // 저장은 끝났음. 목록 새로고침 실패는 저장 실패가 아니므로 따로 안내.
     try{await loadPCSPFromSheets();}catch(e){alert('✅ 저장은 완료됐습니다. 목록 새로고침만 실패했습니다: '+e.message+'\n잠시 후 새로고침 해주세요.');}
@@ -878,8 +878,20 @@ async function savePCSPFull(){
   }catch(e){alert('화면 처리 중 오류: '+e.message);}
   finally{btn.disabled=false;form.inert=false;}
 }
+// 저장 결과 상태별 안내 — '완료'는 최종 PDF 링크가 확인될 때만 (QA-001)
+function pcspFinalDone(result){return !!(result&&result.status==='완료'&&String(result.url||'').trim());}
+function pcspSaveStatusMessage(result){
+  var st=String((result&&result.status)||'');
+  if(pcspFinalDone(result))return '최종 PDF와 목록 저장 완료';
+  if(st==='완료')return '서명과 목록은 저장됐지만 최종 PDF 링크를 확인하지 못했습니다.\n목록에서 "PDF 재시도"를 눌러 최종 PDF를 확인해주세요.';
+  if(st==='서명완료·PDF대기')return '서명은 저장되어 더 이상 수정할 수 없습니다.\n최종 PDF는 아직 만들어지지 않았습니다 — 목록에서 "PDF 재시도"를 눌러주세요. (다시 서명할 필요 없음)';
+  if(st==='서명대기')return '서명대기로 저장했습니다. 다른 기기에서 이어서 서명할 수 있습니다.';
+  if(st==='작성중')return '작성중으로 저장했습니다.';
+  return '저장됐습니다 (상태: '+(st||'알 수 없음')+'). 목록에서 상태를 확인해주세요.';
+}
 async function wfRetryPDF(id){
-  try{var summary=PCSP_LIST.find(function(p){return p.id===id;}),p=await loadPCSPRecord(id,summary.memberId,summary.nameKr);var r=pcspRequireSaved(await apiCall({action:'savePCSPWorkflow',pcsp:p,mode:'finalize',expectedRevision:p._revision||0,operationId:crypto.randomUUID()}),'PDF 재시도');await loadPCSPFromSheets();await loadPCSPPdfLinks(true);alert('최종 PDF 저장 완료');}catch(e){alert(e.message);}
+  try{var summary=PCSP_LIST.find(function(p){return p.id===id;}),p=await loadPCSPRecord(id,summary.memberId,summary.nameKr);var r=pcspRequireSaved(await apiCall({action:'savePCSPWorkflow',pcsp:p,mode:'finalize',expectedRevision:p._revision||0,operationId:crypto.randomUUID()}),'PDF 재시도');await loadPCSPFromSheets();await loadPCSPPdfLinks(true);
+    alert(pcspFinalDone(r)?'최종 PDF 저장 완료':'아직 최종 PDF가 확인되지 않았습니다 (상태: '+(r.status||'알 수 없음')+').\n잠시 후 목록에서 "PDF 재시도"를 다시 눌러주세요. 같은 서명 문서로만 다시 시도하며, 다시 서명할 필요는 없습니다.');}catch(e){alert(e.message);}
 }
 async function wfRevise(id){
   if(_wfBusy||_wfPending){alert('현재 저장을 먼저 완료해주세요.');return;}
