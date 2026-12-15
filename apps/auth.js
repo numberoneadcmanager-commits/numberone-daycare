@@ -176,6 +176,7 @@ function renderAuthList() {
       if (a.dayWed !== '0') authDays.push('Wed');
       if (a.dayThu !== '0') authDays.push('Thu');
       if (a.dayFri !== '0') authDays.push('Fri');
+      if (a.daySat && a.daySat !== '0') authDays.push('Sat'); // 토요일도 비교 (12/15)
       var mDays = m.days.filter(function(d){ return ['Mon','Tue','Wed','Thu','Fri','Sat'].includes(d); });
       var mismatch = authDays.some(function(d){ return !mDays.includes(d); }) ||
                      mDays.some(function(d){ return !authDays.includes(d); });
@@ -385,6 +386,7 @@ async function aiReadAuthPDF() {
       + '  "dayWed": "same as dayMon",\n'
       + '  "dayThu": "same as dayMon",\n'
       + '  "dayFri": "same as dayMon",\n'
+      + '  "daySat": "same as dayMon (Saturday)",\n'
       + '  "status": "Active or Hold",\n'
       + '  "careManager": "care manager name or empty string",\n'
       + '  "diagCode": "primary diagnosis ICD-10 code only, e.g. M150 (no description text, no dots)"\n'
@@ -507,6 +509,7 @@ async function saveAuth() {
     dayWed:      gv('auth-day-wed'),
     dayThu:      gv('auth-day-thu'),
     dayFri:      gv('auth-day-fri'),
+    daySat:      gv('auth-day-sat'),   // 토요일 — 화면에는 있었지만 저장에서 빠져 있었음 (12/15)
     status:      gv('auth-status-sel'),
     careManager: gv('auth-care-mgr'),
     diagCode:    gv('auth-diag-code').toUpperCase(),
@@ -580,32 +583,15 @@ function autoFillAuthDays(mode) {
       el.value = days.includes(d) ? '2' : '0';
     }
   });
+  // (AI 읽기 코드가 잘못 복사돼 있던 부분 삭제 — 버튼을 누르면 오류가 나서 주당빈도가 계산되지 않았음, 12/15)
 
-    // 요일 미지정인 경우 모두 0으로 재설정
-    if (data.daysSpecified === false || data.daysSpecified === 'false') {
-      ['Mon','Tue','Wed','Thu','Fri','Sat'].forEach(function(d){
-        var el = document.getElementById('auth-day-'+d.toLowerCase());
-        if (el) el.value = '0';
-      });
-      statusEl.textContent = '✅ AI 읽기 완료 (요일 미지정 — 주 '+data.freqPerWeek+'회로만 표시)';
-    }
-
-  // freqPerWeek 자동계산
+  // freqPerWeek 자동계산 (교통 왕복은 하루 2회 → 3일이면 6)
   if (mode !== 'clear') {
     var total = 0;
     ['Mon','Tue','Wed','Thu','Fri','Sat'].forEach(function(d) {
       var el = document.getElementById('auth-day-'+d.toLowerCase());
       if (el) total += parseInt(el.value) || 0;
     });
-
-    // 요일 미지정인 경우 모두 0으로 재설정
-    if (data.daysSpecified === false || data.daysSpecified === 'false') {
-      ['Mon','Tue','Wed','Thu','Fri','Sat'].forEach(function(d){
-        var el = document.getElementById('auth-day-'+d.toLowerCase());
-        if (el) el.value = '0';
-      });
-      statusEl.textContent = '✅ AI 읽기 완료 (요일 미지정 — 주 '+data.freqPerWeek+'회로만 표시)';
-    }
     var freqEl = document.getElementById('auth-freq');
     if (freqEl && total > 0) freqEl.value = total;
   }
