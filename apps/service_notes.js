@@ -268,7 +268,7 @@ function snRenderEditor(){
   h+='<div class="card" style="padding:12px"><div style="font-weight:700;font-size:13px;margin-bottom:6px">🖊️ 작성자</div>'
     +'<div class="frow"><div><div class="fl">이름</div><input class="fi" id="sn-author" value="'+snEsc(author)+'" disabled></div>'
     +'<div><div class="fl">직책 (영어)</div><input class="fi" id="sn-title" value="'+snEsc(r?(r['직책']||''):snTitleSaved())+'" placeholder="e.g. Program Director" oninput="snDirty()"></div></div>'
-    +'<div style="font-size:11px;color:#8E8E93;margin-top:4px">날짜는 실제 저장한 날로 자동 기록됩니다 (대상 기간과 따로 저장). '+(r&&r['작성자']&&r['작성자']!==snUser()?'수정하면 수정자로 '+snEsc(snUser())+'이(가) 기록됩니다.':'')+'</div>'
+    +'<div style="font-size:11px;color:#8E8E93;margin-top:4px">인쇄본의 서명·날짜 칸은 비워서 나옵니다. 서명할 때 손으로 적어 주세요. 앱(시트)에는 작성·수정 날짜가 자동으로 남습니다. '+(r&&r['작성자']&&r['작성자']!==snUser()?'수정하면 수정자로 '+snEsc(snUser())+'이(가) 기록됩니다.':'')+'</div>'
     +'</div>'
     +'<button class="btn-full btn-primary" id="sn-save-btn" style="padding:14px;font-size:14px" onclick="snSave()">💾 저장</button>'
     +'<button class="btn-full" style="background:#F2F2F7;color:#1C1C1E;font-weight:700;padding:13px;border-radius:12px;border:none;cursor:pointer;font-size:14px;margin-top:8px" onclick="snPrintCurrent()">🖨️ 인쇄 / PDF 저장 (저장된 내용)</button>';
@@ -459,10 +459,10 @@ function snPrintHTML(kind,r,m,p){
     +'<tr>'+cell('Service Period:',p.label)+cell('Days Attended:',String(dates.length))+'</tr></table>'
     +'<h2>Attendance</h2><div class="txt">'+(dates.length?e(dates.map(function(d){return snDow(d)+' '+snUS(d);}).join(', ')):'No attendance recorded in this period.')+'</div>';
   secs.forEach(function(s){html+='<h2>'+e(s.en)+'</h2><div class="txt">'+e(r[s.col]||'')+'</div>';});
-  var created=snStamp(r['작성시각']),updated=snStamp(r['수정시각']);
-  html+='<table style="margin-top:16px"><tr>'+cell('Staff Name:',r['작성자'])+cell('Title:',r['직책'])+cell('Date:',created)+'</tr>'
-    +((r['수정자']&&(r['수정자']!==r['작성자']||updated!==created))?'<tr><td colspan="3"><span class="l">Last updated:</span> '+e(updated)+' by '+e(r['수정자'])+'</td></tr>':'')+'</table>'
-    +'<div class="foot">Record ID '+e(r['ID'])+' · Service period and the date written are recorded separately.</div>'
+  // 서명·날짜는 빈칸 — 서명하는 사람이 손으로 적음 (12/16). 앱 시트에는 작성·수정 날짜가 그대로 남음
+  html+='<table style="margin-top:16px"><tr>'+cell('Staff Name:',r['작성자'])+cell('Title:',r['직책'])+'</tr>'
+    +'<tr><td style="height:38px"><span class="l">Signature:</span></td><td style="height:38px"><span class="l">Date:</span></td></tr></table>'
+    +'<div class="foot">Record ID '+e(r['ID'])+'</div>'
     +'<button onclick="window.print()">Print</button></body></html>';
   return html;
 }
