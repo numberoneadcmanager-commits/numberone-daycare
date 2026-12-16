@@ -4,7 +4,9 @@
 //                 케어관리 멤버 카드 → "📝 주간·월간 서비스 노트" (operations.html?tab=forms&mid=..&type=ServiceNotes)
 //  - 저장: 시트 '주간서비스기록' / '월간요약노트'. ID = 멤버+기간으로 고정 → 같은 멤버·기간은 PC·태블릿 어디서 저장해도 한 줄
 //          다른 기기에서 먼저 고쳤으면 서버가 CONFLICT로 막음 (기존 WriteGuard 방식)
-//  - 출석: '출결' 시트의 확정 출석(출석·지각)만. 참고: Activity 기록, CenterLight 일일 기록(저장된 날만), 그 달의 주간 기록
+//  - 출석: 기간 날짜별 체크 목록. 처음엔 '출결' 시트의 확정 출석(출석·지각) — 직원이 고칠 수 있음.
+//          (12/16 v3) 키워드에 출석 요일·날짜가 있으면 키워드가 우선 → AI가 날짜를 돌려주면 체크 목록을 바꿈. 본문·인쇄·저장 모두 이 목록 하나 기준
+//          참고: Activity 기록, CenterLight 일일 기록, 배차 기록(등원·하원), 그 달의 주간 기록
 //  - AI(Gemini, 서버 serviceNoteAI): 직원 키워드(한국어·영어) + 위 기록으로 자세한 영어 문단. 없는 사실은 만들지 않음
 //    (12/16 v2) 근거 있는 추정 문장은 노란 목록 + "확인했습니다" 체크 후 저장 · 같은 기간 다른 멤버와 비슷한 문장 표시
 //    이름은 AI에 보내지 않음 — AI는 {NAME}, 화면에서 칸마다 처음 한 번은 전체 이름, 그다음은 "the participant"
@@ -24,7 +26,7 @@ var SN_SECTIONS={
     {key:'followup',col:'후속계획',ko:'후속 조치·다음 달 계획',en:'Follow-up / Plan for Next Month'}]
 };
 var SN_CENTER={name:'Number One Adult Day Care',addr:'161-22 Northern Blvd 1FL, Flushing, NY 11358',phone:'718-799-0248'};
-var SN={kind:'',mid:'',period:null,record:null,att:[],refs:[],weekly:[],dirty:false,busy:false,serial:0,listSerial:0,missing:[],inferences:[],similar:[],aiUsed:false};
+var SN={kind:'',mid:'',period:null,record:null,att:[],attDays:[],attNote:'',refs:[],weekly:[],dirty:false,busy:false,serial:0,listSerial:0,missing:[],inferences:[],similar:[],unsupported:[],aiUsed:false};
 
 // ── 작은 도구 ─────────────────────────────────────────────
 function snEsc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
@@ -140,7 +142,7 @@ async function snOpen(kind,mid,key){
   var period=snPeriod(kind,key||(kind==='weekly'?snTodayISO():snTodayISO().slice(0,7)));
   if(!period){alert('기간을 확인해주세요 (월은 YYYY-MM).');return;}
   var serial=++SN.serial;
-  SN.kind=kind;SN.mid=String(mid);SN.period=period;SN.record=null;SN.att=[];SN.refs=[];SN.weekly=[];SN.dirty=false;SN.missing=[];SN.dupWarn=false;SN.inferences=[];SN.similar=[];SN.aiUsed=false;
+  SN.kind=kind;SN.mid=String(mid);SN.period=period;SN.record=null;SN.att=[];SN.refs=[];SN.weekly=[];SN.dirty=false;SN.missing=[];SN.dupWarn=false;SN.inferences=[];SN.similar=[];SN.unsupported=[];SN.aiUsed=false;SN.attDays=[];SN.attNote='';
   snShowEditor(true);
   var ed=document.getElementById('frm-servicenote');
   ed.innerHTML='<button class="back-btn" onclick="snBack()">← 목록으로</button><div class="card" style="padding:14px">⏳ '+snEsc(period.ko)+' 기록을 불러오는 중…</div>';
@@ -148,6 +150,7 @@ async function snOpen(kind,mid,key){
     var data=await snLoad(kind,mid,period);
     if(serial!==SN.serial)return;
     SN.record=data.record;SN.att=data.att;SN.refs=data.refs;SN.weekly=data.weekly;SN.dupWarn=data.duplicates>1;
+    SN.attDays=snInitialAttDays();
     snRenderEditor();
   }catch(e){
     if(serial!==SN.serial)return;
@@ -184,8 +187,9 @@ async function snLoad(kind,mid,period){
       var actEn=function(ko){var a=(acts||[]).find(function(x){return x&&x.ko===ko;});return a&&a.en?a.en:ko;};
       st.data.forEach(function(r){
         var k=String(r['Key']||''),iso=k.indexOf('cl_day_')===0?k.slice(7):'';
-        if(!iso||iso<period.start||iso>period.end||!attSet[iso])return;
+        if(!iso||iso<period.start||iso>period.end)return;
         var day={};try{day=JSON.parse(r['Value'])||{};}catch(e){return;}
+        if(!attSet[iso]&&!(day.rows||{})[String(mid)])return;
         var d=(day.rows||{})[String(mid)]||{};
         var act=d.act!=null?d.act:(day.act||'');
         var parts=['Meals: '+(d.meals!=null?d.meals:'Breakfast and Lunch'),'Socialization: '+(d.social!=null?d.social:'Yes'),'Exercise: '+(d.exercise!=null?d.exercise:'Yes')];
@@ -194,6 +198,15 @@ async function snLoad(kind,mid,period){
       });
     }catch(e){out.refs.push({iso:'',src:'안내',text:'CenterLight 일일 기록을 불러오지 못했습니다: '+(e.message||e)});}
   }
+  try{
+    var trp=await snGet({action:'readByRange',sheet:'transportation',from:period.start,to:period.end},'배차');
+    var byDay={};trp.data.forEach(function(r){if(String(r['그룹']||'')==='캔슬')return;
+      var ids=String(r['멤버ID목록']==null?'':r['멤버ID목록']).replace(/^'/,'').split(',').map(function(x){return x.trim();});
+      if(ids.indexOf(String(mid))<0)return;var iso=snDate10(r['날짜']);if(!iso)return;
+      var dir=String(r['방향']||'');byDay[iso]=byDay[iso]||{};if(dir==='등원')byDay[iso].am=1;else if(dir==='하원')byDay[iso].pm=1;});
+    Object.keys(byDay).forEach(function(iso){var t=byDay[iso];
+      out.refs.push({iso:iso,src:'차량',text:t.am&&t.pm?'Transportation to and from the center':t.am?'Transportation to the center (morning)':'Transportation home (afternoon)'});});
+  }catch(e){out.refs.push({iso:'',src:'안내',text:'배차 기록을 불러오지 못했습니다: '+(e.message||e)});}
   out.refs.sort(function(a,b){return a.iso<b.iso?-1:a.iso>b.iso?1:0;});
   if(kind==='monthly'){
     var w=await snReadNotes('weekly',mid);
@@ -219,13 +232,9 @@ function snRenderEditor(){
     +'<div style="font-size:12px;color:#5856D6;font-weight:700;margin-bottom:4px">'+snEsc(p.ko)+' · '+snEsc(p.label)+'</div>'
     +'<div id="sn-status" style="font-size:12px;color:#8E8E93;margin-bottom:6px">'+snStatusText()+'</div>'
     +(SN.dupWarn?'<div style="color:#FF3B30;font-size:12px">⚠️ 같은 기간 기록이 시트에 두 줄 이상 있습니다. 관리자에게 알려주세요.</div>':'')
-    +(r&&snAttChanged()?'<div style="color:#FF9500;font-size:12px">⚠️ 저장한 뒤 출석 기록이 바뀌었습니다 (저장 당시 '+snEsc(r['출석일수']||0)+'일 → 지금 '+SN.att.length+'일). 다시 저장하면 지금 출석으로 바뀝니다.</div>':'')
     +'</div>';
-  // 출석
-  h+='<div class="card" style="padding:12px"><div style="font-weight:700;font-size:13px;margin-bottom:6px">✅ 확정 출석 '+SN.att.length+'일 <span style="font-weight:400;color:#8E8E93;font-size:11px">(출석·지각으로 확정된 날만)</span></div>'
-    +(SN.att.length?'<div style="font-size:12px;line-height:1.7">'+SN.att.map(function(a){return snEsc(snDow(a.iso)+' '+snUS(a.iso))+(a.timeIn||a.timeOut?' <span style="color:#8E8E93">('+snEsc(a.timeIn||'?')+'–'+snEsc(a.timeOut||'?')+')</span>':'')+(a.status==='late'?' <span style="color:#FF9500">지각</span>':'');}).join('<br>')+'</div>'
-      :'<div style="font-size:12px;color:#FF9500">이 기간에 확정된 출석이 없습니다. 출석 탭에서 먼저 확정했는지 확인해주세요.</div>')
-    +'</div>';
+  // 출석 (체크 목록)
+  h+='<div class="card" style="padding:12px" id="sn-att-card">'+snAttCardHTML()+'</div>';
   // 그 달의 주간 기록 (월간)
   if(kind==='monthly'){
     h+='<div class="card" style="padding:12px"><div style="font-weight:700;font-size:13px;margin-bottom:6px">📅 이 달의 주간 기록 '+SN.weekly.length+'건</div>'
@@ -265,9 +274,41 @@ function snRenderEditor(){
     +'<button class="btn-full" style="background:#F2F2F7;color:#1C1C1E;font-weight:700;padding:13px;border-radius:12px;border:none;cursor:pointer;font-size:14px;margin-top:8px" onclick="snPrintCurrent()">🖨️ 인쇄 / PDF 저장 (저장된 내용)</button>';
   document.getElementById('frm-servicenote').innerHTML=h;
 }
-function snAttChanged(){var r=SN.record;if(!r)return false;
-  var saved=String(r['출석일']||'').replace(/'/g,'').split(',').map(function(x){return x.trim();}).filter(Boolean).join(',');
-  return saved!==SN.att.map(function(a){return a.iso;}).join(',');}
+function snSavedAttDays(r){return String(r&&r['출석일']||'').replace(/'/g,'').split(',').map(function(x){return x.trim();}).filter(function(x){return /^\d{4}-\d{2}-\d{2}$/.test(x);});}
+function snAppAttDays(){return SN.att.map(function(a){return a.iso;});}
+function snPeriodDays(){var out=[],d=snDate(SN.period.start),end=SN.period.end;while(d&&snISO(d)<=end){out.push(snISO(d));d.setDate(d.getDate()+1);}return out;}
+// 처음 출석일: 저장된 기록 → (월간) 그 달 주간 기록 → 앱 확정 출석
+function snInitialAttDays(){
+  if(SN.record)return snSavedAttDays(SN.record);
+  var app=snAppAttDays();
+  if(SN.kind==='monthly'&&SN.weekly.length){
+    var covered={},chosen={};
+    SN.weekly.forEach(function(w){var wp=snWeek(snRowPeriodKey('weekly',w)),days=snSavedAttDays(w);
+      var d=snDate(wp.start);while(snISO(d)<=wp.end){covered[snISO(d)]=1;d.setDate(d.getDate()+1);}days.forEach(function(x){chosen[x]=1;});});
+    var res=snPeriodDays().filter(function(iso){return covered[iso]?!!chosen[iso]:app.indexOf(iso)>=0;});
+    if(res.join(',')!==app.join(','))SN.attNote='이 달 주간 기록의 출석일을 반영했습니다 (앱 기록 '+app.length+'일 → '+res.length+'일).';
+    return res;
+  }
+  return app;
+}
+function snAttCardHTML(){
+  var app=snAppAttDays(),sel=SN.attDays,byIso={};SN.att.forEach(function(a){byIso[a.iso]=a;});
+  var same=sel.join(',')===app.join(',');
+  var h='<div style="font-weight:700;font-size:13px;margin-bottom:4px">✅ 출석일 '+sel.length+'일 <span style="font-weight:400;color:#8E8E93;font-size:11px">(앱 확정 출석 '+app.length+'일'+(same?'':' · 직원 수정')+' — 체크로 고칠 수 있음)</span></div>'
+    +'<div style="font-size:11px;color:#8E8E93;margin-bottom:6px">노트 문장·인쇄본·저장 모두 이 출석일 기준입니다. 키워드에 출석 요일·날짜를 적으면 AI가 그에 맞춰 바꿉니다.</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:4px">'
+    +snPeriodDays().map(function(iso){var a=byIso[iso],on=sel.indexOf(iso)>=0;
+      return '<label style="display:flex;align-items:center;gap:3px;font-size:11px;padding:3px 6px;border-radius:7px;border:1px solid '+(on?'#34C759':'#E5E5EA')+';background:'+(on?'#EAF8EE':'#fff')+'">'
+        +'<input type="checkbox" class="sn-att-day" data-iso="'+iso+'"'+(on?' checked':'')+' onchange="snAttToggle(this)">'+snEsc(snDow(iso)+' '+iso.slice(5).replace('-','/'))
+        +(a?' <span style="color:#34C759" title="앱 확정 출석'+(a.timeIn||a.timeOut?' '+(a.timeIn||'?')+'–'+(a.timeOut||'?'):'')+'">앱✓'+(a.status==='late'?'(지각)':'')+'</span>':'')+'</label>';}).join('')
+    +'</div>'
+    +(SN.attNote?'<div style="font-size:12px;margin-top:6px;color:'+(/정할 수 없|직접 체크/.test(SN.attNote)?'#FF3B30':'#3634A3')+'">'+snEsc(SN.attNote)+'</div>':'')
+    +(SN.record&&snSavedAttDays(SN.record).join(',')!==app.join(',')?'<div style="font-size:11px;color:#8E8E93;margin-top:4px">저장된 출석일('+snSavedAttDays(SN.record).length+'일)이 앱 기록('+app.length+'일)과 다릅니다'+(SN.record['출석근거']?' · 근거: '+snEsc(SN.record['출석근거']):'')+'.</div>':'');
+  return h;
+}
+function snAttToggle(el){var iso=el.getAttribute('data-iso');var set={};SN.attDays.forEach(function(x){set[x]=1;});if(el.checked)set[iso]=1;else delete set[iso];
+  SN.attDays=Object.keys(set).sort();SN.attNote='';SN.dirty=true;snAttRender();}
+function snAttRender(){var c=document.getElementById('sn-att-card');if(c)c.innerHTML=snAttCardHTML();}
 function snStatusText(){
   var r=SN.record;if(!r)return '새 기록 — 아직 저장되지 않았습니다.';
   var s='저장된 기록 · 처음 작성 '+snStamp(r['작성시각'])+(r['작성자']?' '+r['작성자']:'');
@@ -283,6 +324,11 @@ function snReviewHTML(){
       +'<div style="font-weight:700;margin-bottom:4px">💡 AI가 추정으로 넣은 문장 '+SN.inferences.length+'개 — 맞지 않으면 영어 칸에서 지우거나 고쳐주세요</div>'
       +SN.inferences.map(function(x){return '<div style="padding:2px 0">• '+snEsc(snShownSentence(x,m))+'</div>';}).join('')
       +'<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:700"><input type="checkbox" id="sn-infer-ok"> AI 추정 문장을 확인했습니다 (저장하려면 체크)</label></div>';
+  }
+  if(SN.unsupported.length){
+    h+='<div style="background:#FFF1E6;border:1.5px solid #FFB37A;border-radius:10px;padding:10px;margin-top:8px;font-size:12px">'
+      +'<div style="font-weight:700;margin-bottom:4px">⚠️ 키워드·기록에 없는 표현 '+SN.unsupported.length+'곳 — 사실이 아니면 영어 칸에서 지워 주세요</div>'
+      +SN.unsupported.map(function(u){return '<div style="padding:2px 0">• <b>'+snEsc((u.terms||[]).join(', '))+'</b> — '+snEsc(snShownSentence(u.sentence||'',m))+'</div>';}).join('')+'</div>';
   }
   if(SN.similar.length){
     h+='<div style="background:#FFF1E6;border:1.5px solid #FFB37A;border-radius:10px;padding:10px;margin-top:8px;font-size:12px">'
@@ -324,14 +370,21 @@ async function snGenerate(){
   var m=snMember(SN.mid);
   try{
     var body={action:'serviceNoteAI',kind:SN.kind,period:SN.period.label,periodKey:SN.period.key,memberId:SN.mid,gender:m?String(m['성별']||''):'',keywords:c.kw,
-      attendance:{dates:SN.att.map(function(a){return snDow(a.iso)+' '+snUS(a.iso);}),count:SN.att.length},
+      periodStart:SN.period.start,periodEnd:SN.period.end,
+      attendance:{dates:SN.attDays.map(function(iso){return snDow(iso)+' '+snUS(iso);}),count:SN.attDays.length},
       records:useRec?SN.refs.filter(function(x){return x.src!=='안내';}).map(function(x){return snUS(x.iso)+' ['+x.src+'] '+x.text;}):[],
       weekly:useRec&&SN.kind==='monthly'?SN.weekly.map(function(w){var wp=snWeek(snRowPeriodKey('weekly',w));return 'Week '+wp.label+'\n'+SN_SECTIONS.weekly.map(function(s){return s.en+': '+snHideName(w[s.col]||'',m);}).join('\n');}):[]};
     var res=await apiCall(body),d=res&&res.data;
     if(!d||!d.success)throw new Error('AI 결과를 받지 못했습니다.');
     secs.forEach(function(s){var el=document.getElementById('sn-en-'+s.key);if(el)el.value=snApplyName(String(d[s.key]||''),m);});
     SN.missing=Array.isArray(d.missing)?d.missing:[];var mEl=document.getElementById('sn-missing');if(mEl)mEl.innerHTML=snMissingHTML();
-    SN.inferences=Array.isArray(d.inferences)?d.inferences:[];SN.similar=Array.isArray(d.similar)?d.similar:[];SN.aiUsed=true;
+    SN.inferences=Array.isArray(d.inferences)?d.inferences:[];SN.similar=Array.isArray(d.similar)?d.similar:[];SN.unsupported=Array.isArray(d.unsupported)?d.unsupported:[];SN.aiUsed=true;
+    if(d.attendance_mentioned){
+      var days=snPeriodDays(),nd=(Array.isArray(d.attendance_dates)?d.attendance_dates:[]).filter(function(x){return days.indexOf(x)>=0;}).sort();
+      if(nd.length){var before=SN.attDays.length;SN.attDays=nd;SN.attNote='키워드에 맞춰 출석일을 바꿨습니다 ('+before+'일 → '+nd.length+'일, 앱 기록 '+snAppAttDays().length+'일). 맞는지 확인해 주세요.';}
+      else SN.attNote='키워드에 출석 이야기가 있지만 날짜를 정할 수 없습니다. 아래 출석일을 직접 체크해 주세요.';
+      snAttRender();
+    }
     var rEl=document.getElementById('sn-ai-review');if(rEl)rEl.innerHTML=snReviewHTML();
     SN.dirty=true;
   }catch(e){alert('❌ 영어 문장을 만들지 못했습니다.\n'+(e.message||e)+'\n\n영어 칸에 직접 적어도 저장할 수 있습니다.');}
@@ -346,10 +399,11 @@ async function snSave(){
   var korean=secs.filter(function(s){return snHasHangul(c.en[s.key]);}).map(function(s){return s.ko;});
   if(korean.length&&!confirm('영어 칸에 한글이 있습니다: '+korean.join(', ')+'\n인쇄본은 영어여야 합니다. 그대로 저장할까요?'))return;
   var user=snUser();if(!user){alert('로그인 정보를 확인할 수 없습니다. 다시 로그인해주세요.');return;}
+  if(!SN.attDays.length&&!confirm('출석일이 0일입니다. 그대로 저장할까요?\n출석일은 위 체크 목록에서 고칠 수 있습니다.'))return;
   if(SN.inferences.length&&!((document.getElementById('sn-infer-ok')||{}).checked)){alert('AI가 추정으로 넣은 문장을 확인하고 "확인했습니다"에 체크해주세요.\n맞지 않는 문장은 영어 칸에서 지우거나 고친 뒤 체크하면 됩니다.');var ck=document.getElementById('sn-infer-ok');if(ck&&ck.scrollIntoView)ck.scrollIntoView({block:'center'});return;}
   var m=snMember(SN.mid),id=snId(kind,SN.mid,p),now=new Date().toISOString();
   var data={'ID':id,'멤버ID':SN.mid,'한글이름':m?(m['한글이름']||''):'',
-    '출석일':SN.att.map(function(a){return a.iso;}).join(', '),'출석일수':SN.att.length,
+    '출석일':SN.attDays.join(', '),'출석일수':SN.attDays.length,'출석근거':SN.attDays.join(',')===snAppAttDays().join(',')?'앱 확정':'직원 수정',
     '키워드':JSON.stringify(c.kw),'직책':c.title,'수정자':user,'수정시각':now};
   if(kind==='weekly'){data['주시작']=p.start;data['주끝']=p.end;}else{data['월']=p.key;data['주간기록수']=SN.weekly.length;}
   secs.forEach(function(s){data[s.col]=c.en[s.key];});
@@ -367,6 +421,7 @@ async function snSave(){
     if(!same.length)throw new Error('저장 후 다시 읽었지만 기록이 보이지 않습니다. 시트를 확인해주세요.');
     SN.record=same[0];SN.dupWarn=same.length>1;SN.dirty=false;
     var st=document.getElementById('sn-status');if(st)st.innerHTML=snStatusText();
+    SN.attNote='';snAttRender();
     alert('✅ 저장했습니다.\n'+(kind==='weekly'?'주간 서비스 기록':'월간 요약 노트')+' · '+p.ko+(same.length>1?'\n⚠️ 같은 기간 기록이 두 줄 이상 있습니다. 관리자에게 알려주세요.':''));
   }catch(e){
     var msg=String(e&&e.message||e);
@@ -401,8 +456,8 @@ function snPrintHTML(kind,r,m,p){
     +'<h1>'+(kind==='weekly'?'WEEKLY SERVICE NOTE':'MONTHLY SUMMARY NOTE')+'</h1></div>'
     +'<table><tr>'+cell('Participant:',name)+cell('Date of Birth:',m?snUS(snDate10(m['생년월일'])):'')+'</tr>'
     +'<tr>'+cell('Medicaid CIN:',m?m['Medicaid']:'')+cell('Health Plan / Member ID:',m?[m['보험사'],m['MLTC']].filter(Boolean).join(' / '):'')+'</tr>'
-    +'<tr>'+cell('Service Period:',p.label)+cell('Days Attended (confirmed):',String(dates.length))+'</tr></table>'
-    +'<h2>Attendance</h2><div class="txt">'+(dates.length?e(dates.map(function(d){return snDow(d)+' '+snUS(d);}).join(', ')):'No confirmed attendance in this period.')+'</div>';
+    +'<tr>'+cell('Service Period:',p.label)+cell('Days Attended:',String(dates.length))+'</tr></table>'
+    +'<h2>Attendance</h2><div class="txt">'+(dates.length?e(dates.map(function(d){return snDow(d)+' '+snUS(d);}).join(', ')):'No attendance recorded in this period.')+'</div>';
   secs.forEach(function(s){html+='<h2>'+e(s.en)+'</h2><div class="txt">'+e(r[s.col]||'')+'</div>';});
   var created=snStamp(r['작성시각']),updated=snStamp(r['수정시각']);
   html+='<table style="margin-top:16px"><tr>'+cell('Staff Name:',r['작성자'])+cell('Title:',r['직책'])+cell('Date:',created)+'</tr>'
