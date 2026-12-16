@@ -192,6 +192,7 @@ function openAssessmentForMember(mid,mName){
   var adr=document.getElementById('as-addr');if(adr)adr.value=member['주소']||'';
   var pcp=document.getElementById('as-pcp');if(pcp)pcp.value=member['주치의']||'';
   var adate=document.getElementById('as-date');if(adate)adate.value=new Date().toLocaleDateString('sv-SE');
+  assessmentConsentDefaults(member);assessmentConsentSync();
   _asExistingCreatedBy = ''; _asExistingCreatedByEmail = ''; _asExistingCreatedAt = '';
   loadOperationalForm('frm-assessment',mid,member['한글이름']||'','Assessment',function(d){
     fillAssessmentFromJSON(d);
@@ -205,6 +206,46 @@ function openAssessmentForMember(mid,mName){
   clearSigCanvas('pt-sig-canvas','pt-sig-empty');clearSigCanvas('as-sig-canvas','as-sig-empty');
   initSigCanvas('pt-sig-canvas','pt-sig-empty',function(d){_ptSig=d;});
   initSigCanvas('as-sig-canvas','as-sig-empty',function(d){_asSig=d;});
+}
+// ── Assessment 서비스 동의 (2026-12-16) ───────────────────────
+// 평가일(as-date)이 from 이후인 Assessment에만 적용. 서명된 문서에는 저장 당시 문구(text)가 그대로 남음.
+// 문구를 바꾸려면 en/ko와 version만 고치면 됨 (이미 서명된 문서는 영향 없음).
+var ASSESSMENT_CONSENT={from:'2026-12-16',version:'2026-12-16',
+  en:'By signing below, the participant (or the participant\'s authorized representative) consents to receive social adult day care services from Number One Adult Day Care, which may include supervision and monitoring, socialization and recreational activities, meals and nutrition, personal care assistance, and other services described in the participant\'s Person-Centered Service Plan (PCSP). Participation is voluntary. The participant may refuse any service or withdraw this consent at any time by informing center staff, without affecting any other rights. The information in this assessment was reviewed with the signer.',
+  ko:'(직원 설명용 번역) 아래 서명으로 참여자(또는 참여자의 법적 대리인)는 넘버원 어덜트 데이케어의 사회성 성인 주간보호 서비스를 받는 데 동의합니다. 서비스에는 보호·관찰, 사회활동과 여가 활동, 식사와 영양, 개인 위생 등 일상생활 도움, 그리고 참여자의 PCSP(개인 중심 서비스 계획)에 적힌 서비스가 포함될 수 있습니다. 참여는 자발적입니다. 참여자는 센터 직원에게 알려 언제든지 어떤 서비스든 거부하거나 이 동의를 철회할 수 있으며, 그로 인해 다른 권리에 불이익은 없습니다. 이 평가 내용은 서명자와 함께 검토되었습니다.'};
+function assessmentConsentApplies(){var d=String((document.getElementById('as-date')||{}).value||'');return /^\d{4}-\d{2}-\d{2}$/.test(d)&&d>=ASSESSMENT_CONSENT.from;}
+function assessmentConsentMemberName(){var m=(_formsMemberCache||[]).find(function(x){return String(x['ID'])===String(_asmt.mid);});return m?String(m['영문이름']||m['한글이름']||''):'';}
+function assessmentConsentDefaults(member){
+  var sv=function(id,v){var el=document.getElementById(id);if(el)el.value=v;};
+  sv('as-consent-sig-type','Participant');sv('as-consent-sig-name',member?String(member['영문이름']||member['한글이름']||''):'');
+  sv('as-consent-sig-rel','');sv('as-consent-sig-date',new Date().toLocaleDateString('sv-SE'));
+}
+function assessmentConsentSync(changedType){
+  var box=document.getElementById('as-consent-box');if(!box)return;
+  var on=assessmentConsentApplies();box.style.display=on?'block':'none';
+  var t=document.getElementById('as-consent-text');if(t)t.textContent=ASSESSMENT_CONSENT.en;
+  var k=document.getElementById('as-consent-ko');if(k)k.textContent=ASSESSMENT_CONSENT.ko;
+  var type=document.getElementById('as-consent-sig-type'),name=document.getElementById('as-consent-sig-name');
+  if(type&&!type.value)type.value='Participant';
+  var rep=type&&type.value==='Representative',memberName=assessmentConsentMemberName();
+  if(changedType&&name){if(rep&&name.value===memberName)name.value='';if(!rep&&!name.value)name.value=memberName;}
+  var rw=document.getElementById('as-consent-rel-wrap');if(rw)rw.style.display=rep?'block':'none';
+  var d=document.getElementById('as-consent-sig-date');if(d&&!d.value)d.value=new Date().toLocaleDateString('sv-SE');
+}
+function assessmentConsentData(){
+  if(!assessmentConsentApplies())return null;
+  var gv=function(id){return String((document.getElementById(id)||{}).value||'').trim();};
+  var type=gv('as-consent-sig-type')==='Representative'?'Representative':'Participant';
+  return {version:ASSESSMENT_CONSENT.version,text:ASSESSMENT_CONSENT.en,signerType:type,signerName:gv('as-consent-sig-name'),
+    relationship:type==='Representative'?gv('as-consent-sig-rel'):'',signedDate:gv('as-consent-sig-date')};
+}
+// 두 서명이 다 들어간(서명 완료) 저장일 때만 확인. 작성중 저장은 막지 않음.
+function assessmentConsentIssue(data){
+  var c=data&&data.consent;if(!c||!data.signed)return '';
+  if(!c.signerName)return '서비스 동의: 서명자 이름(영문)을 적어주세요.';
+  if(c.signerType==='Representative'&&!c.relationship)return '서비스 동의: 대리인이 서명하면 참여자와의 관계를 적어주세요.';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(c.signedDate))return '서비스 동의: 서명일을 골라주세요.';
+  return '';
 }
 function goAssessStep(n){
   var steps=document.querySelectorAll('#frm-assessment .as-step');
@@ -232,6 +273,7 @@ function collectAssessmentData(){
     ec2:{name:gv2('ec2-name'),rel:gv2('ec2-rel'),phone:gv2('ec2-hphone')},
     personal:{work:gv2('ph-work'),edu:gv2('ph-edu'),hobbies:gv2('ph-hobbies'),religion:gv2('ph-religion'),hopes:gv2('ph-hopes')},
     ptSig:_ptSig||'',asSig:_asSig||'',signed:!!(_ptSig&&_asSig),
+    consent:assessmentConsentData(),
     createdBy:    _asExistingCreatedBy || (_currentUser?(_currentUser.name||''):''),
     createdByEmail: _asExistingCreatedByEmail || (_currentUser?(_currentUser.email||''):''),
     createdAt:    _asExistingCreatedAt || new Date().toISOString(),
@@ -247,6 +289,7 @@ function fillAssessmentFromJSON(data){
   if(data.adl){sv('adl-bathing-st',data.adl.bathing);sv('adl-hygiene-st',data.adl.hygiene);sv('adl-dressing-st',data.adl.dressing);sv('adl-mobility-st',data.adl.mobility);sv('adl-transfer-st',data.adl.transfer);sv('adl-eating-st',data.adl.eating);sv('adl-toilet-st',data.adl.toilet);}
   if(data.caregiver){sv('care-name',data.caregiver.name);sv('care-rel',data.caregiver.rel);sv('care-hphone',data.caregiver.phone);}
   if(data.personal){sv('ph-work',data.personal.work);sv('ph-edu',data.personal.edu);sv('ph-hobbies',data.personal.hobbies);sv('ph-religion',data.personal.religion);sv('ph-hopes',data.personal.hopes);}
+  assessmentConsentSync();
 }
 function saveAssessment(){
   if(!operationalFormReady('frm-assessment'))return;
@@ -254,6 +297,7 @@ function saveAssessment(){
   var member=_formsMemberCache.find(function(m){return String(m['ID'])===String(_asmt.mid);});
   var mName=member?(member['한글이름']||''):'';
   var data=collectAssessmentData();
+  var consentIssue=assessmentConsentIssue(data);if(consentIssue){alert(consentIssue);goAssessStep(document.querySelectorAll('#frm-assessment .as-step').length-1);return;}
   var author=_currentUser?(_currentUser.name||''):'';
   // Assessment는 Drive JSON/JSONLog로 관리한다. PCSP 시트 상태를 덮어쓰지 않는다.
   docSaveForm(_asmt.mid,mName,'Assessment',data).then(function(res){
@@ -267,6 +311,7 @@ async function goToFormsAndOpenPCSP(){
   if(_asmtToPcspBusy)return;
   if(!operationalFormReady('frm-assessment'))return;
   var mid=_asmt.mid;if(!mid){alert('멤버가 선택되지 않았습니다');return;}
+  var consentIssue=assessmentConsentIssue(collectAssessmentData());if(consentIssue){alert(consentIssue);return;}
   var member=_formsMemberCache.find(function(m){return String(m['ID'])===String(mid);});
   var mName=member?(member['한글이름']||''):'';
   var btn=document.querySelector('#as-pcsp-btn button');

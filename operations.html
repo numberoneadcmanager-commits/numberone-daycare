@@ -128,6 +128,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 @media(max-width:700px){.pcsp-adl-row{grid-template-columns:1fr}.pcsp-inline-card .modal-date-row{display:block}}
 
 @media print{.tabbar,.hdr,.btn-full,.ov,.modal,#pcsp-nav{display:none!important}.panel{display:block!important}}
+/* 서비스 노트 (주간·월간) */
+.sn-card{background:#fff;border-radius:13px;padding:12px;box-shadow:0 1px 3px rgba(0,0,0,.07)}
+.sn-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #F2F2F7;font-size:11px;color:#8E8E93}
+.sn-row:first-child{border-top:none}
+.sn-ref{font-size:12px;line-height:1.5;padding:5px 0;border-top:1px solid #F2F2F7}
 /* Forms — Assessment / Nutrition / Member Rights */
 .back-btn{display:flex;align-items:center;gap:6px;background:none;border:none;color:#5856D6;font-size:13px;font-weight:700;cursor:pointer;padding:4px 0;margin-bottom:12px}
 .as-tab{flex-shrink:0;padding:8px 12px;font-size:11px;font-weight:600;color:#8E8E93;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;background:none;border-top:none;border-left:none;border-right:none}
@@ -245,6 +250,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
           <!-- 신분증/카드 -->
           <div style="font-size:11px;font-weight:700;color:#8E8E93;text-transform:uppercase;letter-spacing:.5px;margin:12px 0 8px">🪪 신분증 / 카드</div>
           <div id="forms-id-list"></div>
+          <!-- 서비스 노트 (주간·월간) — apps/service_notes.js -->
+          <div id="forms-notes-wrap">
+            <div style="font-size:11px;font-weight:700;color:#8E8E93;text-transform:uppercase;letter-spacing:.5px;margin:12px 0 8px">📝 서비스 노트 (주간·월간)</div>
+            <div id="forms-notes-list"></div>
+          </div>
         </div>
         <!-- 기본 안내 -->
         <div id="forms-empty-msg" style="text-align:center;padding:24px 0;color:#C7C7CC;font-size:13px">
@@ -252,6 +262,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
           <div>멤버 이름을 검색해서 폼을 작성하세요</div>
         </div>
       </div>
+
+      <!-- 주간 서비스 기록 · 월간 요약 노트 편집 화면 (apps/service_notes.js) -->
+      <div id="frm-servicenote" style="display:none"></div>
 
       <!-- Member Rights 폼 -->
       <!-- Incident Log 폼 -->
@@ -582,7 +595,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
           </div>
           <div class="as-step pstep" style="padding:14px">
             <div style="background:#FFF3EE;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px;font-weight:700;color:#D85A30" id="as-member-header">멤버 정보</div>
-            <div class="frow" style="margin-bottom:10px"><div><div class="fl">작성 유형</div><div style="display:flex;gap:12px;margin-top:4px;font-size:13px"><label><input type="radio" name="as-type" value="Initial" checked> Initial</label><label><input type="radio" name="as-type" value="Reassessment"> Reassessment</label></div></div><div><div class="fl">평가일</div><input class="fi" type="date" id="as-date"></div></div>
+            <div class="frow" style="margin-bottom:10px"><div><div class="fl">작성 유형</div><div style="display:flex;gap:12px;margin-top:4px;font-size:13px"><label><input type="radio" name="as-type" value="Initial" checked> Initial</label><label><input type="radio" name="as-type" value="Reassessment"> Reassessment</label></div></div><div><div class="fl">평가일</div><input class="fi" type="date" id="as-date" onchange="assessmentConsentSync()"></div></div>
             <div class="fg"><div class="fl">평가자</div><input class="fi" id="as-assessor" placeholder="이름, 직책"></div>
             <div style="background:#F2F2F7;border-radius:10px;padding:10px;margin-bottom:10px"><div style="font-size:14px;font-weight:700" id="as-name-kr"></div><div style="font-size:11px;color:#8E8E93" id="as-name-en"></div></div>
             <div class="frow"><div><div class="fl">생년월일</div><input class="fi" type="date" id="as-dob"></div><div><div class="fl">성별</div><div style="display:flex;gap:12px;margin-top:8px;font-size:13px"><label><input type="radio" name="as-gender" value="Female" checked> F</label><label><input type="radio" name="as-gender" value="Male"> M</label></div></div></div>
@@ -656,6 +669,20 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
             <div class="fg"><div class="fl">취미/관심사</div><textarea class="fta" id="ph-hobbies" rows="2"></textarea></div>
             <div class="fg"><div class="fl">종교</div><input class="fi" id="ph-religion"></div>
             <div class="fg"><div class="fl">프로그램 기대</div><textarea class="fta" id="ph-hopes" rows="3"></textarea></div>
+            <!-- 서비스 동의 (평가일 2026-12-16 이후 Assessment만 표시) — apps/forms_ops.js ASSESSMENT_CONSENT -->
+            <div id="as-consent-box" style="display:none;margin-top:14px;border:1.5px solid #C9CCF5;background:#F7F8FF;border-radius:12px;padding:12px">
+              <div style="font-size:12px;font-weight:700;color:#3634A3;margin-bottom:6px">📝 Consent to Services · 서비스 동의</div>
+              <div id="as-consent-text" style="font-size:12px;line-height:1.55;color:#1C1C1E"></div>
+              <div id="as-consent-ko" style="font-size:11px;line-height:1.5;color:#8E8E93;margin-top:6px"></div>
+              <div class="frow" style="margin-top:10px">
+                <div><div class="fl">서명자</div><select class="fi" id="as-consent-sig-type" onchange="assessmentConsentSync(true)"><option value="Participant">참여자 본인</option><option value="Representative">대리인</option></select></div>
+                <div><div class="fl">서명일</div><input class="fi" type="date" id="as-consent-sig-date"></div>
+              </div>
+              <div class="frow">
+                <div><div class="fl">서명자 이름 (영문)</div><input class="fi" id="as-consent-sig-name" placeholder="e.g. JANE DOE"></div>
+                <div id="as-consent-rel-wrap" style="display:none"><div class="fl">참여자와의 관계 (영문)</div><input class="fi" id="as-consent-sig-rel" placeholder="e.g. Daughter"></div>
+              </div>
+            </div>
             <div style="margin-top:14px">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px"><div style="font-size:12px;font-weight:700">참여자 서명</div><button onclick="clearPtSig()" style="font-size:10px;color:#FF3B30;background:none;border:none;cursor:pointer">지우기</button></div>
               <div style="position:relative;border:1.5px solid #E5E5EA;border-radius:10px;overflow:hidden;background:#FAFAFA;touch-action:none"><canvas id="pt-sig-canvas" width="600" height="130" style="width:100%;height:130px;display:block;cursor:crosshair"></canvas><div id="pt-sig-empty" style="position:absolute;top:0;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;color:#C7C7CC;font-size:13px;pointer-events:none;flex-direction:column;gap:4px"><div>✍️</div><div>참여자 서명</div></div></div>
@@ -1295,8 +1322,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <script src="apps/medications.js?v=20261214qa1"></script>
 <script src="apps/pcsp.js?v=20261214qa1"></script>
   <script src="apps/staff_ops.js?v=20260929accuracy1"></script>
-  <script src="apps/forms_ops.js?v=20261206cl1"></script>
+  <script src="apps/forms_ops.js?v=20261216cs1"></script>
   <script src="apps/documents.js?v=20261028sec1"></script>
+  <script src="apps/service_notes.js?v=20261216sn1"></script>
   <script src="apps/training_ops.js?v=20261005sadc2"></script>
   <script src="apps/admin.js?v=20261028sec1"></script>
 <script>

@@ -424,6 +424,7 @@ function renderMG() {
       <button style="padding:9px;border-radius:10px;border:1.5px solid #E5E5EA;background:#FFF3EE;color:#D85A30;font-size:12px;font-weight:700;cursor:pointer;width:100%" onclick="generateMemberChart('${m.id}')">🪪 차트</button>
     </div>
     <a href="operations.html?tab=pcsp&mid=${m.id}" data-mid="${m.id}" style="display:block;margin-top:6px;padding:10px;background:#D85A30;color:#fff;border-radius:12px;font-size:13px;font-weight:700;text-align:center;text-decoration:none">📋 PCSP 입력 →</a>
+    <a href="operations.html?tab=forms&mid=${encodeURIComponent(m.id)}&type=ServiceNotes" style="display:block;margin-top:6px;padding:10px;background:#EEF0FF;color:#3634A3;border-radius:12px;font-size:13px;font-weight:700;text-align:center;text-decoration:none">📝 주간·월간 서비스 노트 →</a>
     <button onclick="toggleMemberDocs('${m.id}',this)" style="width:100%;margin-top:6px;padding:9px;border-radius:10px;border:1.5px solid #E5E5EA;background:#F2F2F7;color:#3C3C43;font-size:12px;font-weight:700;cursor:pointer">📄 관련 문서 보기</button>
     <div id="docs-${m.id}" style="display:none;margin-top:8px"></div>
   </div>`).join('');
