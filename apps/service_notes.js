@@ -7,6 +7,8 @@
 //  - 출석: 기간 날짜별 체크 목록. 처음엔 '출결' 시트의 확정 출석(출석·지각) — 직원이 고칠 수 있음.
 //          (12/16 v3) 키워드에 출석 요일·날짜가 있으면 키워드가 우선 → AI가 날짜를 돌려주면 체크 목록을 바꿈. 본문·인쇄·저장 모두 이 목록 하나 기준
 //          참고: Activity 기록, CenterLight 일일 기록, 배차 기록(등원·하원), 그 달의 주간 기록
+//  - (12/16 v4) Activity 기록은 항상 AI에 보내고 노트에 빠짐없이 — 빠진 활동은 화면에 표시
+//               월간: "주간 기록으로 월간 노트 만들기" 버튼 (키워드 없이 주간 기록 + Activity로 한 달 요약)
 //  - AI(Gemini, 서버 serviceNoteAI): 직원 키워드(한국어·영어) + 위 기록으로 자세한 영어 문단. 없는 사실은 만들지 않음
 //    (12/16 v2) 근거 있는 추정 문장은 노란 목록 + "확인했습니다" 체크 후 저장 · 같은 기간 다른 멤버와 비슷한 문장 표시
 //    이름은 AI에 보내지 않음 — AI는 {NAME}, 화면에서 칸마다 처음 한 번은 전체 이름, 그다음은 "the participant"
@@ -26,7 +28,7 @@ var SN_SECTIONS={
     {key:'followup',col:'후속계획',ko:'후속 조치·다음 달 계획',en:'Follow-up / Plan for Next Month'}]
 };
 var SN_CENTER={name:'Number One Adult Day Care',addr:'161-22 Northern Blvd 1FL, Flushing, NY 11358',phone:'718-799-0248'};
-var SN={kind:'',mid:'',period:null,record:null,att:[],attDays:[],attNote:'',refs:[],weekly:[],dirty:false,busy:false,serial:0,listSerial:0,missing:[],inferences:[],similar:[],unsupported:[],aiUsed:false};
+var SN={kind:'',mid:'',period:null,record:null,att:[],attDays:[],attNote:'',acts:[],actMissing:[],refs:[],weekly:[],dirty:false,busy:false,serial:0,listSerial:0,missing:[],inferences:[],similar:[],unsupported:[],aiUsed:false};
 
 // ── 작은 도구 ─────────────────────────────────────────────
 function snEsc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
@@ -142,14 +144,14 @@ async function snOpen(kind,mid,key){
   var period=snPeriod(kind,key||(kind==='weekly'?snTodayISO():snTodayISO().slice(0,7)));
   if(!period){alert('기간을 확인해주세요 (월은 YYYY-MM).');return;}
   var serial=++SN.serial;
-  SN.kind=kind;SN.mid=String(mid);SN.period=period;SN.record=null;SN.att=[];SN.refs=[];SN.weekly=[];SN.dirty=false;SN.missing=[];SN.dupWarn=false;SN.inferences=[];SN.similar=[];SN.unsupported=[];SN.aiUsed=false;SN.attDays=[];SN.attNote='';
+  SN.kind=kind;SN.mid=String(mid);SN.period=period;SN.record=null;SN.att=[];SN.refs=[];SN.weekly=[];SN.dirty=false;SN.missing=[];SN.dupWarn=false;SN.inferences=[];SN.similar=[];SN.unsupported=[];SN.aiUsed=false;SN.attDays=[];SN.attNote='';SN.acts=[];SN.actMissing=[];
   snShowEditor(true);
   var ed=document.getElementById('frm-servicenote');
   ed.innerHTML='<button class="back-btn" onclick="snBack()">← 목록으로</button><div class="card" style="padding:14px">⏳ '+snEsc(period.ko)+' 기록을 불러오는 중…</div>';
   try{
     var data=await snLoad(kind,mid,period);
     if(serial!==SN.serial)return;
-    SN.record=data.record;SN.att=data.att;SN.refs=data.refs;SN.weekly=data.weekly;SN.dupWarn=data.duplicates>1;
+    SN.record=data.record;SN.att=data.att;SN.refs=data.refs;SN.weekly=data.weekly;SN.acts=data.acts||[];SN.dupWarn=data.duplicates>1;
     SN.attDays=snInitialAttDays();
     snRenderEditor();
   }catch(e){
@@ -163,7 +165,7 @@ async function snLoad(kind,mid,period){
   var member=snMember(mid),id=snId(kind,mid,period);
   var notes=await snReadNotes(kind,mid);
   var found=notes.filter(function(r){return String(r['ID'])===id;});
-  var out={record:found[0]||null,att:[],refs:[],weekly:[],duplicates:found.length};
+  var out={record:found[0]||null,att:[],refs:[],weekly:[],acts:[],duplicates:found.length};
   var att=await snGet({action:'readByRange',sheet:'출결',from:period.start,to:period.end},'출석');
   att.data.forEach(function(r){
     if(String(r['멤버ID'])!==String(mid))return;
@@ -178,7 +180,9 @@ async function snLoad(kind,mid,period){
     var act=await snGet({action:'readByRange',sheet:'activity',from:period.start,to:period.end},'Activity');
     act.data.forEach(function(r){if(String(r['멤버ID'])!==String(mid))return;var iso=snDate10(r['날짜']);if(!iso)return;
       var parts=[r['활동명'],r['카테고리']?'('+r['카테고리']+')':'',r['참여도']?'participation: '+r['참여도']:'',r['메모']].map(function(x){return String(x||'').trim();}).filter(Boolean);
-      if(parts.length)out.refs.push({iso:iso,src:'Activity',text:parts.join(' · ')});});
+      if(parts.length)out.refs.push({iso:iso,src:'Activity',text:parts.join(' · ')});
+      var nm=String(r['활동명']||'').trim();if(nm)out.acts.push({iso:iso,name:nm,cat:String(r['카테고리']||'').trim(),part:String(r['참여도']||'').trim(),memo:String(r['메모']||'').trim()});});
+    out.acts.sort(function(a,b){return a.iso<b.iso?-1:a.iso>b.iso?1:0;});
   }catch(e){out.refs.push({iso:'',src:'안내',text:'Activity 기록을 불러오지 못했습니다: '+(e.message||e)});}
   if(snIsCL(member)){
     try{
@@ -258,7 +262,8 @@ function snRenderEditor(){
       +'<textarea class="fta" id="sn-kw-'+s.key+'" rows="2" placeholder="키워드 (한국어 또는 영어) 예: 미술, 노래교실, 혈압 체크" oninput="snDirty()">'+snEsc(kw[s.key]||'')+'</textarea>'
       +'<textarea class="fta" id="sn-en-'+s.key+'" rows="6" placeholder="English — 저장·인쇄되는 문장" oninput="snDirty()" style="margin-top:4px;background:#F7F8FF;border-color:#C9CCF5">'+snEsc(r?r[s.col]:'')+'</textarea></div>';
   });
-  h+='<label style="font-size:12px;display:flex;align-items:center;gap:6px;margin-bottom:8px"><input type="checkbox" id="sn-use-records" checked> 출석·참고 기록'+(kind==='monthly'?'·주간 기록':'')+'도 AI가 참고</label>'
+  h+='<label style="font-size:12px;display:flex;align-items:center;gap:6px;margin-bottom:8px"><input type="checkbox" id="sn-use-records" checked> 출석·차량·CenterLight 기록'+(kind==='monthly'?'·주간 기록':'')+'도 AI가 참고 <span style="color:#8E8E93">(Activity 기록은 항상 반영)</span></label>'
+    +(kind==='monthly'?snMonthlyButtonHTML():'')
     +'<button class="btn-full" id="sn-ai-btn" style="background:#EEF0FF;color:#3634A3;font-weight:700;padding:12px;border-radius:12px;border:none;cursor:pointer" onclick="snGenerate()">'+SN_AI_LABEL+'</button>'
     +'<div id="sn-missing" style="font-size:12px;color:#FF9500;margin-top:6px">'+snMissingHTML()+'</div>'
     +'<div id="sn-ai-review">'+snReviewHTML()+'</div>'
@@ -316,6 +321,12 @@ function snStatusText(){
   return snEsc(s);
 }
 var SN_AI_LABEL='✨ 키워드로 영어 노트 자세히 쓰기 (Gemini)';
+var SN_MONTHLY_LABEL='📅 주간 기록으로 월간 노트 만들기 (Gemini)';
+function snMonthlyButtonHTML(){
+  if(!SN.weekly.length&&!SN.acts.length)return '<div style="font-size:12px;color:#8E8E93;margin-bottom:8px">이 달에는 주간 기록과 Activity 기록이 없습니다. 키워드로 작성해 주세요.</div>';
+  return '<button class="btn-full" id="sn-month-btn" style="background:#E1F5EE;color:#085041;font-weight:700;padding:12px;border-radius:12px;border:1.5px solid #9FE1CB;cursor:pointer;margin-bottom:8px" onclick="snGenerate(\'monthly-summary\')">'+SN_MONTHLY_LABEL+'</button>'
+    +'<div style="font-size:11px;color:#8E8E93;margin:-4px 0 8px">키워드 없이 이 달 주간 기록 '+SN.weekly.length+'건 · Activity '+SN.acts.length+'건 · 출석·차량 기록으로 한 달을 요약합니다. 키워드를 적었다면 키워드가 먼저입니다.</div>';
+}
 // AI가 넣은 추정 문장(노란 목록 + 확인 체크)과 다른 멤버 노트와 비슷한 문장(주황 목록)
 function snReviewHTML(){
   var m=snMember(SN.mid),h='';
@@ -324,6 +335,11 @@ function snReviewHTML(){
       +'<div style="font-weight:700;margin-bottom:4px">💡 AI가 추정으로 넣은 문장 '+SN.inferences.length+'개 — 맞지 않으면 영어 칸에서 지우거나 고쳐주세요</div>'
       +SN.inferences.map(function(x){return '<div style="padding:2px 0">• '+snEsc(snShownSentence(x,m))+'</div>';}).join('')
       +'<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:700"><input type="checkbox" id="sn-infer-ok"> AI 추정 문장을 확인했습니다 (저장하려면 체크)</label></div>';
+  }
+  if(SN.actMissing.length){
+    h+='<div style="background:#FFF1E6;border:1.5px solid #FFB37A;border-radius:10px;padding:10px;margin-top:8px;font-size:12px">'
+      +'<div style="font-weight:700;margin-bottom:4px">📋 노트에 빠진 Activity '+SN.actMissing.length+'개 — 서비스 칸에 넣어 주세요</div>'
+      +SN.actMissing.map(function(a){return '<div style="padding:2px 0">• '+snEsc(a.name)+' ('+snEsc((a.dates||[]).join(', '))+')</div>';}).join('')+'</div>';
   }
   if(SN.unsupported.length){
     h+='<div style="background:#FFF1E6;border:1.5px solid #FFB37A;border-radius:10px;padding:10px;margin-top:8px;font-size:12px">'
@@ -360,25 +376,27 @@ function snCollect(){
 }
 
 // ── AI: 키워드 → 영어 ──────────────────────────────────────
-async function snGenerate(){
-  if(SN.busy)return;var c=snCollect(),secs=SN_SECTIONS[SN.kind];
-  var useRec=(document.getElementById('sn-use-records')||{}).checked!==false;
+async function snGenerate(mode){
+  if(SN.busy)return;var c=snCollect(),secs=SN_SECTIONS[SN.kind],monthlySummary=mode==='monthly-summary'&&SN.kind==='monthly';
+  var useRec=monthlySummary||(document.getElementById('sn-use-records')||{}).checked!==false;
   var hasKw=secs.some(function(s){return c.kw[s.key];});
-  if(!hasKw&&!(useRec&&(SN.refs.length||SN.weekly.length))){alert('키워드를 먼저 적어주세요.');return;}
+  if(monthlySummary&&!SN.weekly.length&&!SN.acts.length){alert('이 달에는 주간 기록과 Activity 기록이 없습니다. 키워드로 작성해 주세요.');return;}
+  if(!hasKw&&!SN.acts.length&&!(useRec&&(SN.refs.length||SN.weekly.length))){alert('키워드를 먼저 적어주세요.');return;}
   if(secs.some(function(s){return c.en[s.key];})&&!confirm('이미 적힌 영어 문장을 AI 결과로 바꿉니다. 계속할까요?\n(키워드가 비어 있는 칸도 AI가 기록을 보고 채우거나 비웁니다)'))return;
-  var btn=document.getElementById('sn-ai-btn');SN.busy=true;if(btn){btn.disabled=true;btn.textContent='⏳ 영어 노트 쓰는 중… (최대 30초)';}
+  var btn=document.getElementById(monthlySummary?'sn-month-btn':'sn-ai-btn'),label=monthlySummary?SN_MONTHLY_LABEL:SN_AI_LABEL;SN.busy=true;if(btn){btn.disabled=true;btn.textContent='⏳ 영어 노트 쓰는 중… (최대 30초)';}
   var m=snMember(SN.mid);
   try{
     var body={action:'serviceNoteAI',kind:SN.kind,period:SN.period.label,periodKey:SN.period.key,memberId:SN.mid,gender:m?String(m['성별']||''):'',keywords:c.kw,
       periodStart:SN.period.start,periodEnd:SN.period.end,
       attendance:{dates:SN.attDays.map(function(iso){return snDow(iso)+' '+snUS(iso);}),count:SN.attDays.length},
-      records:useRec?SN.refs.filter(function(x){return x.src!=='안내';}).map(function(x){return snUS(x.iso)+' ['+x.src+'] '+x.text;}):[],
+      activities:SN.acts.map(function(a){return {date:snUS(a.iso),name:a.name,category:a.cat,participation:a.part,memo:a.memo};}),
+      records:useRec?SN.refs.filter(function(x){return x.src!=='안내'&&x.src!=='Activity';}).map(function(x){return snUS(x.iso)+' ['+x.src+'] '+x.text;}):[],
       weekly:useRec&&SN.kind==='monthly'?SN.weekly.map(function(w){var wp=snWeek(snRowPeriodKey('weekly',w));return 'Week '+wp.label+'\n'+SN_SECTIONS.weekly.map(function(s){return s.en+': '+snHideName(w[s.col]||'',m);}).join('\n');}):[]};
     var res=await apiCall(body),d=res&&res.data;
     if(!d||!d.success)throw new Error('AI 결과를 받지 못했습니다.');
     secs.forEach(function(s){var el=document.getElementById('sn-en-'+s.key);if(el)el.value=snApplyName(String(d[s.key]||''),m);});
     SN.missing=Array.isArray(d.missing)?d.missing:[];var mEl=document.getElementById('sn-missing');if(mEl)mEl.innerHTML=snMissingHTML();
-    SN.inferences=Array.isArray(d.inferences)?d.inferences:[];SN.similar=Array.isArray(d.similar)?d.similar:[];SN.unsupported=Array.isArray(d.unsupported)?d.unsupported:[];SN.aiUsed=true;
+    SN.inferences=Array.isArray(d.inferences)?d.inferences:[];SN.similar=Array.isArray(d.similar)?d.similar:[];SN.unsupported=Array.isArray(d.unsupported)?d.unsupported:[];SN.actMissing=Array.isArray(d.activity_missing)?d.activity_missing:[];SN.aiUsed=true;
     if(d.attendance_mentioned){
       var days=snPeriodDays(),nd=(Array.isArray(d.attendance_dates)?d.attendance_dates:[]).filter(function(x){return days.indexOf(x)>=0;}).sort();
       if(nd.length){var before=SN.attDays.length;SN.attDays=nd;SN.attNote='키워드에 맞춰 출석일을 바꿨습니다 ('+before+'일 → '+nd.length+'일, 앱 기록 '+snAppAttDays().length+'일). 맞는지 확인해 주세요.';}
@@ -388,7 +406,7 @@ async function snGenerate(){
     var rEl=document.getElementById('sn-ai-review');if(rEl)rEl.innerHTML=snReviewHTML();
     SN.dirty=true;
   }catch(e){alert('❌ 영어 문장을 만들지 못했습니다.\n'+(e.message||e)+'\n\n영어 칸에 직접 적어도 저장할 수 있습니다.');}
-  finally{SN.busy=false;if(btn){btn.disabled=false;btn.textContent=SN_AI_LABEL;}}
+  finally{SN.busy=false;if(btn){btn.disabled=false;btn.textContent=label;}}
 }
 
 // ── 저장 ──────────────────────────────────────────────────
