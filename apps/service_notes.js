@@ -8,6 +8,10 @@
 //          (12/16 v3) 키워드에 출석 요일·날짜가 있으면 키워드가 우선 → AI가 날짜를 돌려주면 체크 목록을 바꿈. 본문·인쇄·저장 모두 이 목록 하나 기준
 //          참고: Activity 기록, CenterLight 일일 기록, 배차 기록(등원·하원), 그 달의 주간 기록
 //  - (12/16 v4) Activity 기록은 항상 AI에 보내고 노트에 빠짐없이 — 빠진 활동은 화면에 표시
+//  - (12/17) 주는 일요일~토요일. 월간 기간 = 그 달 첫 일요일 ~ 다음 달 첫 일요일 전날 (두 달에 걸친 주가 없음, QA-011)
+//            출석한 날 센터 기본 서비스(아침·점심 식사, 사회활동, 센터 차량 등원·하원) + 날짜별 예외 체크 (모든 멤버)
+//            CenterLight 기록은 직원이 그 멤버 칸에 직접 저장한 값만 사실로 사용 (빈 칸 기본값은 쓰지 않음, QA-008)
+//            운동은 기록(Activity·CenterLight)에 있는 날만
 //               월간: "주간 기록으로 월간 노트 만들기" 버튼 (키워드 없이 주간 기록 + Activity로 한 달 요약)
 //  - AI(Gemini, 서버 serviceNoteAI): 직원 키워드(한국어·영어) + 위 기록으로 자세한 영어 문단. 없는 사실은 만들지 않음
 //    (12/16 v2) 근거 있는 추정 문장은 노란 목록 + "확인했습니다" 체크 후 저장 · 같은 기간 다른 멤버와 비슷한 문장 표시
@@ -44,12 +48,16 @@ function snTime(v){var s=String(v==null?'':v).trim().replace(/^'/,'');if(!s)retu
 function snStamp(v){var s=String(v||'');if(!s)return '';var d=new Date(s);return isNaN(d.getTime())?s:snUS(snISO(d));}
 function snHasHangul(s){return /[ㄱ-힝]/.test(String(s||''));}
 function snTodayISO(){return snISO(new Date());}
-// 주: 월요일 시작 ~ 일요일. 어느 날짜를 골라도 그 주 월요일로 맞춤
-function snWeek(iso){var d=snDate(iso)||snDate(snTodayISO());var off=(d.getDay()+6)%7;d.setDate(d.getDate()-off);var start=snISO(d);d.setDate(d.getDate()+6);var end=snISO(d);
+// 주: 일요일 시작 ~ 토요일. 어느 날짜를 골라도 그 주 일요일로 맞춤 (예전 월요일 시작 기록도 그 주 일요일로 읽힘)
+function snWeek(iso){var d=snDate(iso)||snDate(snTodayISO());var off=d.getDay();d.setDate(d.getDate()-off);var start=snISO(d);d.setDate(d.getDate()+6);var end=snISO(d);
   return {kind:'weekly',key:start,start:start,end:end,label:snUS(start)+' – '+snUS(end),ko:start.slice(5).replace('-','/')+' ~ '+end.slice(5).replace('-','/')+' 주'};}
 function snMonth(ym){var m=String(ym||'').match(/^(\d{4})-(\d{2})$/);if(!m)return null;var y=+m[1],mo=+m[2];if(mo<1||mo>12)return null;
-  var last=new Date(y,mo,0).getDate();var names=['January','February','March','April','May','June','July','August','September','October','November','December'];
-  return {kind:'monthly',key:m[1]+'-'+m[2],start:m[1]+'-'+m[2]+'-01',end:m[1]+'-'+m[2]+'-'+snPad(last),label:names[mo-1]+' '+y,ko:y+'년 '+mo+'월'};}
+  var names=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  var firstSun=function(yy,mm){var d=new Date(yy,mm,1,12);d.setDate(d.getDate()+(7-d.getDay())%7);return d;};
+  var st=firstSun(y,mo-1),en=firstSun(mo===12?y+1:y,mo===12?0:mo);en.setDate(en.getDate()-1);
+  var start=snISO(st),end=snISO(en);
+  return {kind:'monthly',key:m[1]+'-'+m[2],start:start,end:end,label:names[mo-1]+' '+y+' ('+snUS(start)+' – '+snUS(end)+')',
+    ko:y+'년 '+mo+'월 ('+start.slice(5).replace('-','/')+'~'+end.slice(5).replace('-','/')+')'};}
 function snPeriod(kind,key){return kind==='weekly'?snWeek(key):snMonth(key);}
 function snId(kind,mid,period){return (kind==='weekly'?'SNW-':'SNM-')+mid+'-'+period.key;}
 function snMember(mid){var all=[].concat(typeof _formsMemberCache!=='undefined'?_formsMemberCache:[],typeof _formsMemberAll!=='undefined'?_formsMemberAll:[]);
@@ -109,7 +117,7 @@ async function snRenderMemberSection(mid,name){
     var w=await snReadNotes('weekly',mid),m=await snReadNotes('monthly',mid);
     if(serial!==SN.listSerial)return;
     var items=[];
-    w.forEach(function(r){var p=snWeek(snRowPeriodKey('weekly',r));items.push({kind:'weekly',key:p.key,sort:p.start,ym:[p.start.slice(0,7),p.end.slice(0,7)],label:'주간 · '+p.ko,row:r});});
+    w.forEach(function(r){var p=snWeek(snRowPeriodKey('weekly',r));items.push({kind:'weekly',key:p.key,sort:p.start,ym:[p.start.slice(0,7)],label:'주간 · '+p.ko,row:r});});
     m.forEach(function(r){var p=snMonth(snRowPeriodKey('monthly',r));if(!p)return;items.push({kind:'monthly',key:p.key,sort:p.end,ym:[p.key],label:'월간 · '+p.ko,row:r});});
     if(filter)items=items.filter(function(x){return x.ym.indexOf(filter)>=0;});
     items.sort(function(a,b){return a.sort<b.sort?1:a.sort>b.sort?-1:(a.kind==='monthly'?-1:1);});
@@ -144,7 +152,7 @@ async function snOpen(kind,mid,key){
   var period=snPeriod(kind,key||(kind==='weekly'?snTodayISO():snTodayISO().slice(0,7)));
   if(!period){alert('기간을 확인해주세요 (월은 YYYY-MM).');return;}
   var serial=++SN.serial;
-  SN.kind=kind;SN.mid=String(mid);SN.period=period;SN.record=null;SN.att=[];SN.refs=[];SN.weekly=[];SN.dirty=false;SN.missing=[];SN.dupWarn=false;SN.inferences=[];SN.similar=[];SN.unsupported=[];SN.aiUsed=false;SN.attDays=[];SN.attNote='';SN.acts=[];SN.actMissing=[];
+  SN.kind=kind;SN.mid=String(mid);SN.period=period;SN.record=null;SN.att=[];SN.refs=[];SN.weekly=[];SN.dirty=false;SN.missing=[];SN.dupWarn=false;SN.inferences=[];SN.similar=[];SN.unsupported=[];SN.aiUsed=false;SN.attDays=[];SN.attNote='';SN.acts=[];SN.actMissing=[];SN.cl={};SN.trp={};SN.ex={};SN.useTransport=true;SN.exOpen=false;
   snShowEditor(true);
   var ed=document.getElementById('frm-servicenote');
   ed.innerHTML='<button class="back-btn" onclick="snBack()">← 목록으로</button><div class="card" style="padding:14px">⏳ '+snEsc(period.ko)+' 기록을 불러오는 중…</div>';
@@ -152,7 +160,8 @@ async function snOpen(kind,mid,key){
     var data=await snLoad(kind,mid,period);
     if(serial!==SN.serial)return;
     SN.record=data.record;SN.att=data.att;SN.refs=data.refs;SN.weekly=data.weekly;SN.acts=data.acts||[];SN.dupWarn=data.duplicates>1;
-    SN.attDays=snInitialAttDays();
+    SN.cl=data.cl||{};SN.trp=data.trp||{};
+    SN.attDays=snInitialAttDays();snInitDaily();
     snRenderEditor();
   }catch(e){
     if(serial!==SN.serial)return;
@@ -164,14 +173,14 @@ async function snOpen(kind,mid,key){
 async function snLoad(kind,mid,period){
   var member=snMember(mid),id=snId(kind,mid,period);
   var notes=await snReadNotes(kind,mid);
-  var found=notes.filter(function(r){return String(r['ID'])===id;});
-  var out={record:found[0]||null,att:[],refs:[],weekly:[],acts:[],duplicates:found.length};
+  var found=notes.filter(function(r){return String(r['ID'])===id||(kind==='weekly'&&snWeek(snRowPeriodKey('weekly',r)).key===period.key);});
+  var out={record:found[0]||null,att:[],refs:[],weekly:[],acts:[],cl:{},trp:{},duplicates:found.length};
   var att=await snGet({action:'readByRange',sheet:'출결',from:period.start,to:period.end},'출석');
   att.data.forEach(function(r){
     if(String(r['멤버ID'])!==String(mid))return;
     var st=String(r['상태']||'').trim(),iso=snDate10(r['날짜']);
     if(!iso||(st!=='in'&&st!=='late'))return;
-    out.att.push({iso:iso,status:st,timeIn:snTime(r['Sign-in']),timeOut:snTime(r['Sign-out'])});
+    out.att.push({iso:iso,status:st,timeIn:snTime(r['Sign-in']),timeOut:snTime(r['Sign-out']),noAM:String(r['오전차량미이용']||'')==='Y',noPM:String(r['오후차량미이용']||'')==='Y'});
   });
   // 같은 날 두 줄이 있어도 한 번만 셈
   var seen={};out.att=out.att.filter(function(a){if(seen[a.iso])return false;seen[a.iso]=1;return true;}).sort(function(a,b){return a.iso<b.iso?-1:1;});
@@ -194,27 +203,31 @@ async function snLoad(kind,mid,period){
         if(!iso||iso<period.start||iso>period.end)return;
         var day={};try{day=JSON.parse(r['Value'])||{};}catch(e){return;}
         if(!attSet[iso]&&!(day.rows||{})[String(mid)])return;
-        var d=(day.rows||{})[String(mid)]||{};
-        var act=d.act!=null?d.act:(day.act||'');
-        var parts=['Meals: '+(d.meals!=null?d.meals:'Breakfast and Lunch'),'Socialization: '+(d.social!=null?d.social:'Yes'),'Exercise: '+(d.exercise!=null?d.exercise:'Yes')];
-        if(act)parts.push('Activity: '+actEn(act));if(d.notes)parts.push('Notes: '+d.notes);
-        out.refs.push({iso:iso,src:'CenterLight',text:parts.join(' · ')});
+        var d=(day.rows||{})[String(mid)]||{},has=function(v){return v!=null&&String(v).trim()!=='';};
+        // 직원이 이 멤버 칸에 직접 저장한 값만 사실로 (빈 칸은 미확인 → 보내지 않음)
+        var parts=[];if(has(d.meals))parts.push('Meals: '+d.meals);if(has(d.social))parts.push('Socialization: '+d.social);if(has(d.exercise))parts.push('Exercise: '+d.exercise);
+        if(has(d.act))parts.push('Activity: '+actEn(d.act));if(has(d.notes))parts.push('Notes: '+d.notes);
+        if(parts.length)out.refs.push({iso:iso,src:'CenterLight',text:parts.join(' · ')});
+        out.cl[iso]={meals:has(d.meals)?String(d.meals):'',social:has(d.social)?String(d.social):''};
+        // 그날 센터 전체 활동은 개인 참여가 확인되지 않음 → 화면 참고만, AI에는 보내지 않음
+        if(!has(d.act)&&has(day.act))out.refs.push({iso:iso,src:'CenterLight',text:'센터 활동: '+actEn(day.act)+' (개인 참여 미확인)',ai:false});
       });
     }catch(e){out.refs.push({iso:'',src:'안내',text:'CenterLight 일일 기록을 불러오지 못했습니다: '+(e.message||e)});}
   }
   try{
     var trp=await snGet({action:'readByRange',sheet:'transportation',from:period.start,to:period.end},'배차');
-    var byDay={};trp.data.forEach(function(r){if(String(r['그룹']||'')==='캔슬')return;
+    var byDay={};trp.data.forEach(function(r){if(String(r['그룹']||'')==='캔슬')return;var iso=snDate10(r['날짜']);if(!iso)return;
+      var dir=String(r['방향']||''),k=dir==='등원'?'am':dir==='하원'?'pm':'';if(!k)return;
+      out.trp[iso]=out.trp[iso]||{};out.trp[iso][k+'Ran']=1;   // 그날 그 방향 운행이 있었음
       var ids=String(r['멤버ID목록']==null?'':r['멤버ID목록']).replace(/^'/,'').split(',').map(function(x){return x.trim();});
-      if(ids.indexOf(String(mid))<0)return;var iso=snDate10(r['날짜']);if(!iso)return;
-      var dir=String(r['방향']||'');byDay[iso]=byDay[iso]||{};if(dir==='등원')byDay[iso].am=1;else if(dir==='하원')byDay[iso].pm=1;});
+      if(ids.indexOf(String(mid))<0)return;out.trp[iso][k]=1;byDay[iso]=byDay[iso]||{};byDay[iso][k]=1;});
     Object.keys(byDay).forEach(function(iso){var t=byDay[iso];
-      out.refs.push({iso:iso,src:'차량',text:t.am&&t.pm?'Transportation to and from the center':t.am?'Transportation to the center (morning)':'Transportation home (afternoon)'});});
+      out.refs.push({iso:iso,src:'차량',ai:false,text:t.am&&t.pm?'Transportation to and from the center':t.am?'Transportation to the center (morning)':'Transportation home (afternoon)'});});
   }catch(e){out.refs.push({iso:'',src:'안내',text:'배차 기록을 불러오지 못했습니다: '+(e.message||e)});}
   out.refs.sort(function(a,b){return a.iso<b.iso?-1:a.iso>b.iso?1:0;});
   if(kind==='monthly'){
     var w=await snReadNotes('weekly',mid);
-    out.weekly=w.filter(function(r){var p=snWeek(snRowPeriodKey('weekly',r));return p.start<=period.end&&p.end>=period.start;})
+    out.weekly=w.filter(function(r){var p=snWeek(snRowPeriodKey('weekly',r));return p.start>=period.start&&p.start<=period.end;})
       .sort(function(a,b){return snRowPeriodKey('weekly',a)<snRowPeriodKey('weekly',b)?-1:1;});
   }
   return out;
@@ -284,7 +297,9 @@ function snAppAttDays(){return SN.att.map(function(a){return a.iso;});}
 function snPeriodDays(){var out=[],d=snDate(SN.period.start),end=SN.period.end;while(d&&snISO(d)<=end){out.push(snISO(d));d.setDate(d.getDate()+1);}return out;}
 // 처음 출석일: 저장된 기록 → (월간) 그 달 주간 기록 → 앱 확정 출석
 function snInitialAttDays(){
-  if(SN.record)return snSavedAttDays(SN.record);
+  if(SN.record){var sv=snSavedAttDays(SN.record),days=snPeriodDays(),inP=sv.filter(function(x){return days.indexOf(x)>=0;});
+    if(inP.length!==sv.length)SN.attNote='기간이 주 단위(일~토)로 바뀌어, 저장된 출석일 중 기간 밖 '+(sv.length-inP.length)+'일('+sv.filter(function(x){return days.indexOf(x)<0;}).map(function(x){return x.slice(5).replace('-','/');}).join(', ')+')을 뺐습니다. 다시 저장하면 반영됩니다.';
+    return inP;}
   var app=snAppAttDays();
   if(SN.kind==='monthly'&&SN.weekly.length){
     var covered={},chosen={};
@@ -309,8 +324,53 @@ function snAttCardHTML(){
     +'</div>'
     +(SN.attNote?'<div style="font-size:12px;margin-top:6px;color:'+(/정할 수 없|직접 체크/.test(SN.attNote)?'#FF3B30':'#3634A3')+'">'+snEsc(SN.attNote)+'</div>':'')
     +(SN.record&&snSavedAttDays(SN.record).join(',')!==app.join(',')?'<div style="font-size:11px;color:#8E8E93;margin-top:4px">저장된 출석일('+snSavedAttDays(SN.record).length+'일)이 앱 기록('+app.length+'일)과 다릅니다'+(SN.record['출석근거']?' · 근거: '+snEsc(SN.record['출석근거']):'')+'.</div>':'');
-  return h;
+  return h+snDailyHTML();
 }
+// ── 출석한 날 센터 기본 서비스 + 예외 (모든 멤버) ─────────────
+// 기본: 아침·점심 식사, 사회활동, 센터 차량 등원·하원. 예외: 날짜별 체크 (b 아침, l 점심, am 등원 차량, pm 하원 차량)
+var SN_EX_KEYS=[['b','아침 안 드심'],['l','점심 안 드심'],['am','등원 차량 안 탐'],['pm','하원 차량 안 탐']];
+function snInitDaily(){
+  var kd=SN.record?(snKeywords(SN.record)._daily||null):null;
+  SN.useTransport=!(kd&&kd.noTransport);SN.ex={};SN.exOpen=false;
+  if(kd&&kd.ex){Object.keys(kd.ex).forEach(function(iso){SN.ex[iso]=Object.assign({},kd.ex[iso]);});return;}
+  // 새 노트: 이미 있는 기록으로 예외 미리 체크 (출결 차량미이용, CenterLight 식사 값, 그날 운행했는데 이 멤버가 없는 방향)
+  var byIso={};SN.att.forEach(function(a){byIso[a.iso]=a;});
+  SN.attDays.forEach(function(iso){var e={},a=byIso[iso],c=(SN.cl||{})[iso],t=(SN.trp||{})[iso];
+    if(a&&a.noAM)e.am=1;if(a&&a.noPM)e.pm=1;
+    if(c&&c.meals){var mm=c.meals.toLowerCase();if(mm==='no meals'||mm==='none'){e.b=1;e.l=1;}else if(mm==='breakfast only')e.l=1;else if(mm==='lunch only')e.b=1;}
+    if(t&&t.amRan&&!t.am)e.am=1;if(t&&t.pmRan&&!t.pm)e.pm=1;
+    if(Object.keys(e).length)SN.ex[iso]=e;});
+}
+function snExCount(){var n=0;SN.attDays.forEach(function(iso){var e=SN.ex[iso];if(e)SN_EX_KEYS.forEach(function(k){if(e[k[0]]&&(SN.useTransport||(k[0]!=='am'&&k[0]!=='pm')))n++;});});return n;}
+function snDailyHTML(){
+  var h='<details id="sn-daily" style="margin-top:10px;border-top:1px solid #F2F2F7;padding-top:8px"'+(SN.exOpen?' open':'')+' ontoggle="SN.exOpen=this.open">'
+    +'<summary style="cursor:pointer;font-size:12px;font-weight:700">🍽️🚐 식사·차량 예외 '+snExCount()+'건 <span style="font-weight:400;color:#8E8E93">— 출석한 날 기본: 아침·점심 식사, 사회활동'+(SN.useTransport?', 센터 차량 등원·하원':'')+'</span></summary>'
+    +'<label style="display:flex;align-items:center;gap:6px;font-size:12px;margin:8px 0"><input type="checkbox" id="sn-use-transport"'+(SN.useTransport?' checked':'')+' onchange="snSetTransport(this.checked)"> 센터 차량 이용 <span style="color:#8E8E93">(끄면 이 기간 차량 기본값을 쓰지 않음 — 가족이 모셔 오는 분 등)</span></label>';
+  if(!SN.attDays.length)return h+'<div style="font-size:12px;color:#8E8E93">출석일이 없습니다.</div></details>';
+  h+='<div style="font-size:11px;color:#8E8E93;margin-bottom:4px">기본과 다른 날만 체크하세요. 운동은 Activity·CenterLight에 기록된 날만 씁니다.</div>';
+  SN.attDays.forEach(function(iso){var e=SN.ex[iso]||{};
+    h+='<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:11px;padding:3px 0;border-top:1px dashed #F2F2F7"><b style="min-width:72px">'+snEsc(snDow(iso)+' '+iso.slice(5).replace('-','/'))+'</b>'
+      +SN_EX_KEYS.filter(function(k){return SN.useTransport||(k[0]!=='am'&&k[0]!=='pm');}).map(function(k){return '<label style="display:flex;align-items:center;gap:2px"><input type="checkbox" class="sn-ex" data-iso="'+iso+'" data-k="'+k[0]+'"'+(e[k[0]]?' checked':'')+' onchange="snExToggle(this)">'+k[1]+'</label>';}).join('')+'</div>';});
+  return h+'</details>';
+}
+function snExToggle(el){var iso=el.getAttribute('data-iso'),k=el.getAttribute('data-k');SN.ex[iso]=SN.ex[iso]||{};if(el.checked)SN.ex[iso][k]=1;else delete SN.ex[iso][k];
+  if(!Object.keys(SN.ex[iso]).length)delete SN.ex[iso];SN.dirty=true;SN.exOpen=true;snAttRender();}
+function snSetTransport(on){SN.useTransport=!!on;SN.dirty=true;SN.exOpen=true;snAttRender();}
+// AI에 보낼 날짜별 서비스 (기본 − 예외). 운동은 넣지 않음 (기록된 날은 Activity·CenterLight로 따로 감)
+function snDailyLines(){
+  return SN.attDays.map(function(iso){var e=SN.ex[iso]||{},c=(SN.cl||{})[iso]||{},items=[];
+    var meals=[!e.b?'breakfast':'',!e.l?'lunch':''].filter(Boolean);if(meals.length)items.push(meals.join(' and ')+' served');
+    if(String(c.social||'').toLowerCase()!=='no')items.push('socialization');
+    if(SN.useTransport){var am=!e.am,pm=!e.pm;if(am&&pm)items.push('transportation to and from the center');else if(am)items.push('transportation to the center');else if(pm)items.push('transportation home');}
+    return snDow(iso)+' '+snUS(iso)+': '+(items.join('; ')||'attended');});
+}
+function snDailyText(){
+  var parts=[];if(!SN.useTransport)parts.push('센터 차량 미이용(기간 전체)');
+  SN.attDays.forEach(function(iso){var e=SN.ex[iso];if(!e)return;var t=SN_EX_KEYS.filter(function(k){return e[k[0]]&&(SN.useTransport||(k[0]!=='am'&&k[0]!=='pm'));}).map(function(k){return k[1];});
+    if(t.length)parts.push(iso.slice(5).replace('-','/')+' '+t.join(', '));});
+  return parts.join('; ')||'없음';
+}
+function snDailyData(){var ex={};SN.attDays.forEach(function(iso){if(SN.ex[iso]&&Object.keys(SN.ex[iso]).length)ex[iso]=SN.ex[iso];});return {noTransport:!SN.useTransport,ex:ex};}
 function snAttToggle(el){var iso=el.getAttribute('data-iso');var set={};SN.attDays.forEach(function(x){set[x]=1;});if(el.checked)set[iso]=1;else delete set[iso];
   SN.attDays=Object.keys(set).sort();SN.attNote='';SN.dirty=true;snAttRender();}
 function snAttRender(){var c=document.getElementById('sn-att-card');if(c)c.innerHTML=snAttCardHTML();}
@@ -390,7 +450,8 @@ async function snGenerate(mode){
       periodStart:SN.period.start,periodEnd:SN.period.end,
       attendance:{dates:SN.attDays.map(function(iso){return snDow(iso)+' '+snUS(iso);}),count:SN.attDays.length},
       activities:SN.acts.map(function(a){return {date:snUS(a.iso),name:a.name,category:a.cat,participation:a.part,memo:a.memo};}),
-      records:useRec?SN.refs.filter(function(x){return x.src!=='안내'&&x.src!=='Activity';}).map(function(x){return snUS(x.iso)+' ['+x.src+'] '+x.text;}):[],
+      daily:snDailyLines(),
+      records:useRec?SN.refs.filter(function(x){return x.src!=='안내'&&x.src!=='Activity'&&x.ai!==false;}).map(function(x){return snUS(x.iso)+' ['+x.src+'] '+x.text;}):[],
       weekly:useRec&&SN.kind==='monthly'?SN.weekly.map(function(w){var wp=snWeek(snRowPeriodKey('weekly',w));return 'Week '+wp.label+'\n'+SN_SECTIONS.weekly.map(function(s){return s.en+': '+snHideName(w[s.col]||'',m);}).join('\n');}):[]};
     var res=await apiCall(body),d=res&&res.data;
     if(!d||!d.success)throw new Error('AI 결과를 받지 못했습니다.');
@@ -419,10 +480,11 @@ async function snSave(){
   var user=snUser();if(!user){alert('로그인 정보를 확인할 수 없습니다. 다시 로그인해주세요.');return;}
   if(!SN.attDays.length&&!confirm('출석일이 0일입니다. 그대로 저장할까요?\n출석일은 위 체크 목록에서 고칠 수 있습니다.'))return;
   if(SN.inferences.length&&!((document.getElementById('sn-infer-ok')||{}).checked)){alert('AI가 추정으로 넣은 문장을 확인하고 "확인했습니다"에 체크해주세요.\n맞지 않는 문장은 영어 칸에서 지우거나 고친 뒤 체크하면 됩니다.');var ck=document.getElementById('sn-infer-ok');if(ck&&ck.scrollIntoView)ck.scrollIntoView({block:'center'});return;}
-  var m=snMember(SN.mid),id=snId(kind,SN.mid,p),now=new Date().toISOString();
+  var m=snMember(SN.mid),id=SN.record?String(SN.record['ID']):snId(kind,SN.mid,p),now=new Date().toISOString();
+  var kwSave=Object.assign({},c.kw,{_daily:snDailyData()});
   var data={'ID':id,'멤버ID':SN.mid,'한글이름':m?(m['한글이름']||''):'',
     '출석일':SN.attDays.join(', '),'출석일수':SN.attDays.length,'출석근거':SN.attDays.join(',')===snAppAttDays().join(',')?'앱 확정':'직원 수정',
-    '키워드':JSON.stringify(c.kw),'직책':c.title,'수정자':user,'수정시각':now};
+    '키워드':JSON.stringify(kwSave),'예외':snDailyText(),'직책':c.title,'수정자':user,'수정시각':now};
   if(kind==='weekly'){data['주시작']=p.start;data['주끝']=p.end;}else{data['월']=p.key;data['주간기록수']=SN.weekly.length;}
   secs.forEach(function(s){data[s.col]=c.en[s.key];});
   // 처음 저장할 때만 작성자·작성시각을 넣음 (다시 저장해도 처음 작성 기록은 그대로)
@@ -455,7 +517,7 @@ function snPrintCurrent(){
 }
 function snPrintFromList(kind,mid,key){
   var rows=(SN._listRows&&SN._listRows.mid===String(mid)&&SN._listRows[kind])||[],id=snId(kind,mid,snPeriod(kind,key));
-  var r=rows.find(function(x){return String(x['ID'])===id;});
+  var r=rows.find(function(x){return String(x['ID'])===id||(kind==='weekly'&&snWeek(snRowPeriodKey('weekly',x)).key===key);});
   if(!r){alert('기록을 찾지 못했습니다. 목록을 새로 열어주세요.');return;}
   snPrint(kind,r,snMember(mid),snPeriod(kind,key));
 }

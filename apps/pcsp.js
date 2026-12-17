@@ -329,11 +329,9 @@ function normalizeAuthRow(r){
     careManager:String(r['케어매니저']||''),pdfLink:String(r['PDF링크']||''),note:String(r['메모']||''),diagCode:String(r['진단코드']||'')
   };
 }
-function pcspAuthIsCurrent(a){
-  var t=pcspToday();var st=String(a.status||'').toLowerCase();
-  if(st==='hold'||st==='expired')return false;
-  if(a.startDate&&a.startDate>t)return false;if(a.endDate&&a.endDate<t)return false;return true;
-}
+// 오늘 유효한 AUTH — 달력 날짜로 검사 (core/auth_dates.js, Auth 화면과 같은 규칙). "12/99" 같은 날짜는 유효 아님 (12/17 QA-005 후속)
+function pcspAuthIsCurrent(a){return adcAuthCurrent(a,pcspToday());}
+function pcspAuthDateBad(a){return adcAuthDatesInvalid(a);}
 async function loadPCSPAuthForMember(memberId,applyBest){
   var serial=++_pcspAuthLoadSerial;
   var summary=document.getElementById('pcsp-auth-summary');if(summary)summary.innerHTML='<div style="color:#8E8E93">⏳ AUTH 정보 불러오는 중...</div>';
@@ -346,7 +344,7 @@ async function loadPCSPAuthForMember(memberId,applyBest){
     _pcspAuthRecords=(res&&res.ok&&res.data?res.data:[]).map(normalizeAuthRow);
     _pcspAuthRecords.sort(function(a,b){
       var ac=pcspAuthIsCurrent(a)?1:0,bc=pcspAuthIsCurrent(b)?1:0;if(ac!==bc)return bc-ac;
-      return String(b.startDate||'').localeCompare(String(a.startDate||''));
+      return String(adcStrictDate(b.startDate)||'').localeCompare(String(adcStrictDate(a.startDate)||''));  // 유효한 것 중 시작일이 가장 최근인 것이 먼저
     });
     var reviewMeta=_wfMeta[pcspVal('pcsp-edit-id')];if(reviewMeta&&reviewMeta.renewalReview)reviewMeta.renewalReview.authLoadFailed=false;
     renderPCSPAuthSelector();
@@ -359,7 +357,7 @@ async function loadPCSPAuthForMember(memberId,applyBest){
 function renderPCSPAuthSelector(){
   var sel=document.getElementById('p-auth-select');if(!sel)return;
   sel.innerHTML='<option value="">AUTH 없음 / 직접 입력</option>'+_pcspAuthRecords.map(function(a){
-    var label=(pcspAuthIsCurrent(a)?'✅ ':'⚪ ')+(a.serviceType||'Service')+' · '+(a.authNo||'No #')+' · '+(a.startDate||'')+'~'+(a.endDate||'');
+    var label=(pcspAuthDateBad(a)?'⚠️ 날짜 확인 필요 · ':pcspAuthIsCurrent(a)?'✅ ':'⚪ ')+(a.serviceType||'Service')+' · '+(a.authNo||'No #')+' · '+(a.startDate||'')+'~'+(a.endDate||'');
     return '<option value="'+pcspEsc(a.id)+'">'+pcspEsc(label)+'</option>';
   }).join('');
   if(_pcspSelectedAuthId)sel.value=_pcspSelectedAuthId;
@@ -381,7 +379,7 @@ function applyPCSPAuth(id,overwrite){
 function renderPCSPAuthSummary(){
   var el=document.getElementById('pcsp-auth-summary');if(!el)return;var a=getSelectedPCSPAuth();
   if(!a){el.innerHTML='<div style="font-size:11px;color:#8E8E93">연결된 AUTH를 선택하면 보험사, 케어매니저, 진단코드, 승인 요일이 자동 입력됩니다.</div>';return;}
-  var active=pcspAuthIsCurrent(a)?'<span class="badge b-ok">현재 유효</span>':'<span class="badge b-warn">기간/상태 확인</span>';
+  var active=pcspAuthDateBad(a)?'<span class="badge b-warn">⚠️ 날짜 확인 필요</span>':pcspAuthIsCurrent(a)?'<span class="badge b-ok">현재 유효</span>':'<span class="badge b-warn">기간/상태 확인</span>';
   el.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>'+pcspEsc(a.insurer)+' · '+pcspEsc(a.serviceType)+'</b>'+active+'</div>'
     +'<div style="font-size:11px;margin-top:5px">Auth #: <b>'+pcspEsc(a.authNo||'')+'</b> · Code: '+pcspEsc(a.serviceCode||'')+' · '+pcspEsc(a.startDate||'')+' ~ '+pcspEsc(a.endDate||'')+'</div>'
     +'<div style="font-size:11px;color:#8E8E93;margin-top:3px">주 '+pcspEsc(a.freqPerWeek||'—')+'회 · 승인요일: '+pcspEsc((a.days||[]).join(', ')||'—')+' · Care Manager: '+pcspEsc(a.careManager||'—')+'</div>'

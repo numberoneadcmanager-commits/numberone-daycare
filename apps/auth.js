@@ -10,16 +10,8 @@ function _cleanAuthDate(d) {
   return m ? m[1] : String(d).slice(0, 10);
 }
 
-// 날짜를 엄격하게 읽음: 'YYYY-MM-DD…' 또는 'MM/DD/YYYY' → 실제 있는 달력 날짜만 'YYYY-MM-DD', 아니면 '' (QA-005)
-function _authParseDate(v) {
-  var s = String(v == null ? '' : v).trim(), y, mo, d, m;
-  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
-  else if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) { y = +m[3]; mo = +m[1]; d = +m[2]; }
-  else return '';
-  var t = new Date(Date.UTC(y, mo - 1, d));
-  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return '';
-  return t.toISOString().slice(0, 10);
-}
+// 날짜를 엄격하게 읽음: 실제 있는 달력 날짜만 'YYYY-MM-DD', 아니면 '' — 규칙은 core/auth_dates.js 한 곳 (PCSP와 공통, 12/17)
+function _authParseDate(v) { return adcStrictDate(v); }
 // 달력 날짜 차이 (일) — 서머타임과 관계없이 정확히
 function _authDayDiff(fromISO, toISO) {
   var a = fromISO.split('-').map(Number), b = toISO.split('-').map(Number);
