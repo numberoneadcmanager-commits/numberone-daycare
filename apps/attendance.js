@@ -608,7 +608,8 @@ function saveToStorage() {}
 
 
 // ── CenterLight 결석 사유 목록 (CenterLight 일일 제출 화면에서 사용) ──
-var CL_ABSENCE_REASONS = ['Declined/Refused', 'Sick', 'Hospitalization', 'Vacation', 'Out of Area', 'Weather', 'Other [notes]'];
+// 12/17 새 양식 K칸 목록과 같은 글자 (예전 저장값 'Other [notes]'는 clReasonNorm으로 바꿔 읽음)
+var CL_ABSENCE_REASONS = ['Declined/Refused', 'Sick', 'Hospitalization', 'Vacation', 'Out of Area', 'Weather', 'Other (Notes)'];
 function clDefaultReason(status) { return { hospital: 'Hospitalization', travel: 'Vacation', leave: 'Vacation' }[status] || ''; }
 
 // 기간 부재 중인데 그날 출석으로 잘못 표시된 경우 → 그날 표시를 지워 기간 상태로 되돌림

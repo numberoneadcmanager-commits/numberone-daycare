@@ -328,12 +328,12 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
 <script src="core/history.js?v=20261211mh2" defer></script>
 <script src="data/members.js" defer></script>
 <script src="apps/dashboard.js?v=20260916design" defer></script>
-<script src="apps/attendance.js?v=20261214qa1" defer></script>
+<script src="apps/attendance.js?v=20261218cl2" defer></script>
 <script src="apps/members.js?v=20261216sn1" defer></script>
 <script src="apps/logs.js?v=20261214qa1" defer></script>
 <script src="apps/incident_report.js?v=20261209inc2" defer></script>
-<script src="apps/centerlight_templates.js?v=20261206cl1" defer></script>
-<script src="apps/centerlight.js?v=20261209ts1" defer></script>
+<script src="apps/centerlight_templates.js?v=20261218cl2" defer></script>
+<script src="apps/centerlight.js?v=20261218cl2" defer></script>
 <script src="core/auth_dates.js?v=20261217ad1" defer></script>
 <script src="apps/auth.js?v=20261217ad1" defer></script>
 <script src="apps/visitor.js?v=20260921" defer></script>
@@ -468,7 +468,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Ne
       <button id="att-bulk-confirm-btn" onclick="confirmRemainingAsPresent()" style="display:none;width:100%;padding:12px;border-radius:12px;border:none;background:#34C759;color:#fff;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:10px">☑️ 나머지 전원 출석 확정 (<span id="att-bulk-count">0</span>명)</button>
       <div id="att-bulk-result" hidden role="status" style="background:#F1F5FF;border:1px solid #D8E2F4;border-radius:14px;padding:14px;margin:8px 0 14px;color:#293F63;font-size:13px;line-height:1.6"></div>
       <button class="btn-sm" type="button" onclick="loadAttFromSheets(toISO(curDate))">↻ 출결 새로고침</button>
-      <button type="button" onclick="openCenterLightPanel(toISO(curDate))" style="width:100%;padding:11px;border-radius:12px;border:1px solid #85B7EB;background:#E6F1FB;color:#0C447C;font-size:14px;font-weight:700;cursor:pointer;margin:8px 0">📤 CenterLight 일일 제출 (출석 보고서 · Occupancy · Sign-In · 차량 로그 · 사고)</button>
+      <button type="button" onclick="openCenterLightPanel(toISO(curDate))" style="width:100%;padding:11px;border-radius:12px;border:1px solid #85B7EB;background:#E6F1FB;color:#0C447C;font-size:14px;font-weight:700;cursor:pointer;margin:8px 0">📤 CenterLight 일일 제출 (출석 보고서 · 차량 기록 · 사고)</button>
       <div style="font-size:11px;color:#8E8E93;margin-bottom:6px">💡 종이 출석부가 원본이에요. 결석/지각/여행 등 예외만 표시하고, 나머지는 위 버튼으로 한번에 출석 처리하세요.</div>
       <div class="section-lbl" id="att-title">출결 체크</div>
       <div class="card" id="att-list"></div>

@@ -1,15 +1,22 @@
 // ══════════════════════════════════════════════════════════════
 // CenterLight PACE 일일 제출 (2026-12-07 시행)
-//  · 엑셀: Daily Attendance Report / Daily Occupancy Attestation / Incident Report
+//  · 엑셀: Daily Attendance Report (12/17 새 양식 A~U) / Incident Report
 //    → CenterLight가 준 원본 양식(apps/centerlight_templates.js)에 값만 채워서 내려받음
-//  · 인쇄(PDF): Daily Sign-In Sheet / Daily Transportation Log
+//  · 12/17 안내: Occupancy Attestation·따로 내는 Transportation Log는 더 이상 내지 않음
+//    (차량 이용 여부는 출석 엑셀 U칸). Sign-In Sheet는 CenterLight 빈 양식에 손으로 씀 → 앱 인쇄 없음
+//  · 인쇄: 운행 메모지 / 차량 기록지 (내부 보관·감사 대비)
 //  출결·일일 활동·배차·사고 기록에 있는 내용만 사용한다 (추정·임의 값 넣지 않음)
 // ══════════════════════════════════════════════════════════════
 
 var CL_SITES = ['99th St','Allerton','Amityville','Bushwick','Flushing','Grand St','Ridgewood (Seneca)','Rockaway Parkway','Stillwell','Wallerstein','Westchester'];
 var CL_INCIDENT_TYPES = ['Fall','Injury','Burn','Illness','Medical Emergency','Choking','Behavior/Emotional','Other'];
 var CL_MEALS = ['Breakfast Only','Lunch Only','Breakfast and Lunch','No Meals'];
-var CL_REASON_FOR_VISIT = 'Social Adult Day Care';
+// 12/17 새 출석 양식의 고르는 값 (양식 그대로)
+var CL_YN = ['Yes','No'];
+var CL_SOC = ['Active','Passive'];
+var CL_ACT_CATS = ['Arts & Crafts','Bingo','Card Games','Cognitive Games','Gentle Exercise','Karaoke','Physical Game','Party/Celebration','Social (Staff Lead)','Trip','Mahjong'];
+// 결석 사유: 예전 저장값 → 새 양식 K칸 글자
+function clReasonNorm(v){v=String(v||'').trim();return /^other\s*[\[(]\s*notes\s*[\])]$/i.test(v)?'Other (Notes)':v;}
 
 function clEsc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 // 그 날짜 기준 CenterLight 멤버인지 (보험 변경 이력 반영). 날짜가 없으면 오늘 기준
@@ -59,7 +66,7 @@ async function clSaveInfo(){
   var st=document.getElementById('cl-info-status');if(st)st.textContent='✅ 저장됨';
   clRenderPreview();
 }
-function clInfoMissing(){var i=CL_INFO||{};return ['acsName','director','submitter','submitterTitle','address','taxId'].filter(function(k){return !String(i[k]||'').trim();});}
+function clInfoMissing(){var i=CL_INFO||{};return ['acsName','director','submitter','address','taxId'].filter(function(k){return !String(i[k]||'').trim();});}
 
 // ══════════════════════════════════════════════════════════════
 // ZIP (xlsx) — 읽기: stored/deflate (브라우저 DecompressionStream), 쓰기: stored
@@ -162,31 +169,58 @@ function clFilePrefix(){return String((CL_INFO&&CL_INFO.acsName)||'NumberOne').r
 // ══════════════════════════════════════════════════════════════
 // 활동 목록 (settings 'cl_activities') — 화면은 한국어, 엑셀은 영어
 // ══════════════════════════════════════════════════════════════
-var CL_ACT_DEFAULT=[['빙고','Bingo'],['피아노','Piano'],['미술','Art'],['공예','Crafts'],['신문토론','Newspaper Discussion'],['당구','Billiards'],['성악','Vocal Music'],['노래교실','Singing Class'],['보드게임','Board Games'],['바둑','Baduk (Go)'],['장기','Janggi (Korean Chess)'],['노래방','Karaoke'],['핸드폰 수업','Smartphone Class'],['컴퓨터 수업','Computer Class']].map(function(x){return {ko:x[0],en:x[1]};});
-var CL_ACTS=CL_ACT_DEFAULT.slice();
+//  cl = 새 양식 R~T칸의 CenterLight 분류 (CL_ACT_CATS 중 하나)
+var CL_ACT_DEFAULT=[['빙고','Bingo','Bingo'],['피아노','Piano','Social (Staff Lead)'],['미술','Art','Arts & Crafts'],['공예','Crafts','Arts & Crafts'],['신문토론','Newspaper Discussion','Social (Staff Lead)'],['당구','Billiards','Physical Game'],['성악','Vocal Music','Karaoke'],['노래교실','Singing Class','Karaoke'],['보드게임','Board Games','Cognitive Games'],['바둑','Baduk (Go)','Cognitive Games'],['장기','Janggi (Korean Chess)','Cognitive Games'],['노래방','Karaoke','Karaoke'],['핸드폰 수업','Smartphone Class','Social (Staff Lead)'],['컴퓨터 수업','Computer Class','Social (Staff Lead)']].map(function(x){return {ko:x[0],en:x[1],cl:x[2]};});
+var CL_ACTS=CL_ACT_DEFAULT.map(function(a){return Object.assign({},a);});
 function clActEn(ko){var a=CL_ACTS.find(function(x){return x.ko===ko;});return a?a.en:'';}
+function clDefaultCat(ko){var a=CL_ACT_DEFAULT.find(function(x){return x.ko===ko;});return a?a.cl:'';}
+function clActCat(ko){var a=CL_ACTS.find(function(x){return x.ko===ko;});var c=a&&a.cl;return CL_ACT_CATS.indexOf(c)>=0?c:'';}
+// 예전에 저장된 활동 목록에는 분류가 없음 → 기본 목록에 있는 활동은 기본 분류로
+function clFillCats(list){(list||[]).forEach(function(a){if(a&&a.cl==null)a.cl=clDefaultCat(a.ko);});return list;}
+function clPickCat(title,cur){
+  var n=parseInt(prompt(title+'\n\n'+CL_ACT_CATS.map(function(c,i){return (i+1)+'. '+c+(c===cur?'  ← 지금':'');}).join('\n'),cur?String(CL_ACT_CATS.indexOf(cur)+1):'')||'',10);
+  return n>=1&&n<=CL_ACT_CATS.length?CL_ACT_CATS[n-1]:'';
+}
 async function clSaveActs(){await SheetsAPI.upsert('settings','Key','cl_activities',{'Key':'cl_activities','Value':JSON.stringify(CL_ACTS),'수정시각':new Date().toISOString()});}
 async function clAddActivity(){
   var ko=(prompt('새 활동 이름 (한국어)')||'').trim();if(!ko)return '';
   if(CL_ACTS.some(function(a){return a.ko===ko;})){alert('이미 있는 활동입니다.');return ko;}
-  var en=(prompt('"'+ko+'"의 영어 이름 (CenterLight 엑셀에 들어갑니다)')||'').trim();if(!en)return '';
-  CL_ACTS.push({ko:ko,en:en});
+  var en=(prompt('"'+ko+'"의 영어 이름 (서비스 노트에 쓰입니다)')||'').trim();if(!en)return '';
+  var cat=clPickCat('"'+ko+'"의 CenterLight 분류를 번호로 고르세요 (출석 엑셀 R~T칸)','');if(!cat){alert('분류를 고르지 않아 추가하지 않았습니다.');return '';}
+  CL_ACTS.push({ko:ko,en:en,cl:cat});
   try{await clSaveActs();}catch(e){CL_ACTS.pop();alert('활동 목록 저장 실패: '+e.message);return '';}
   return ko;
 }
 async function clEditActivityNames(){
-  var list=CL_ACTS.map(function(a,i){return (i+1)+'. '+a.ko+' → '+a.en;}).join('\n');
-  var n=parseInt(prompt('영어 이름을 고칠 활동 번호를 입력하세요:\n\n'+list)||'',10);if(!(n>=1&&n<=CL_ACTS.length))return;
-  var a=CL_ACTS[n-1],en=(prompt('"'+a.ko+'"의 영어 이름',a.en)||'').trim();if(!en||en===a.en)return;
-  var old=a.en;a.en=en;
-  try{await clSaveActs();}catch(e){a.en=old;alert('저장 실패: '+e.message);return;}
+  var list=CL_ACTS.map(function(a,i){return (i+1)+'. '+a.ko+' → '+a.en+' · '+(clActCat(a.ko)||'분류 없음');}).join('\n');
+  var n=parseInt(prompt('고칠 활동 번호를 입력하세요 (영어 이름 · CenterLight 분류):\n\n'+list)||'',10);if(!(n>=1&&n<=CL_ACTS.length))return;
+  var a=CL_ACTS[n-1],en=(prompt('"'+a.ko+'"의 영어 이름 (그대로 두려면 확인)',a.en)||'').trim()||a.en;
+  var cat=clPickCat('"'+a.ko+'"의 CenterLight 분류 번호 (출석 엑셀 R~T칸)',clActCat(a.ko))||clActCat(a.ko);
+  if(en===a.en&&cat===(a.cl||''))return;
+  var old={en:a.en,cl:a.cl};a.en=en;a.cl=cat;
+  try{await clSaveActs();}catch(e){a.en=old.en;a.cl=old.cl;alert('저장 실패: '+e.message);return;}
+  CL_STATE.rows.forEach(clRecheck);clRenderPreview();
+}
+
+// ══════════════════════════════════════════════════════════════
+// 멤버별 기본값 (settings 'cl_member_defaults') — 새 양식 O 식사 도움 · P 개인 위생 · Q 사회활동
+//  처음에는 모두 No / No / Active. 그날만 다르면 표에서 바꿈 (그날 기록에 저장)
+// ══════════════════════════════════════════════════════════════
+var CL_MDEF={};
+function clMDef(mid){var d=CL_MDEF[String(mid)]||{};return {mealHelp:d.mealHelp||'No',care:d.care||'No',socLevel:d.socLevel||'Active'};}
+async function clSetMemberDefault(mid,field,val){
+  mid=String(mid);var prev=CL_MDEF[mid]?Object.assign({},CL_MDEF[mid]):null;
+  CL_MDEF[mid]=Object.assign({},CL_MDEF[mid]||{});CL_MDEF[mid][field]=val;
+  try{await SheetsAPI.upsert('settings','Key','cl_member_defaults',{'Key':'cl_member_defaults','Value':JSON.stringify(CL_MDEF),'수정시각':new Date().toISOString()});clStatus('✅ 멤버 기본값 저장됨');}
+  catch(e){if(prev)CL_MDEF[mid]=prev;else delete CL_MDEF[mid];alert('기본값을 저장하지 못했습니다: '+(e.message||e));}
+  CL_STATE.rows.forEach(function(r){if(String(r.mid)===mid){clApplyDefaults(r);clRecheck(r);}});
   clRenderPreview();
 }
 
 // ══════════════════════════════════════════════════════════════
 // 하루치 자료: 출결(앱) + 그날 CenterLight 기록(settings 'cl_day_YYYY-MM-DD')
 //  · Y/N·시간·결석 사유 → 앱 출결에 저장 (총인원과 같은 기록)
-//  · 식사·Socialization·Exercise·활동·Notes → 그날 CenterLight 기록에 저장 (앱 출결과 섞지 않음)
+//  · 식사·식사 도움·개인 위생·사회활동·아침 체조·활동·Notes → 그날 CenterLight 기록에 저장 (앱 출결과 섞지 않음)
 //  · 일일 활동 기록(일지 탭)과는 아직 연결하지 않음
 // ══════════════════════════════════════════════════════════════
 var CL_STATE={iso:'',rows:[],totalOnSite:0,unmarkedAll:0,day:{act:'',rows:{}},warnings:[]};
@@ -199,15 +233,31 @@ function clRecount(){
   S.clOut=S.rows.filter(function(r){return r.status&&!r.present;}).length;
   S.warnings=un?['출석 예정인데 출석 표시가 안 된 멤버가 전체 '+un+'명 있습니다 (모든 보험). 출석 탭에서 결석을 표시하고 "나머지 전원 출석 확정"을 눌러야 총인원이 맞습니다.']:[];
 }
+// 출석자 기본값: 식사 Breakfast and Lunch · O/P/Q 멤버별 기본값 · 아침 체조 Yes(그날 체조를 안 했으면 위에서 끔) · 오늘 활동
 function clApplyDefaults(row){
-  var d=(CL_STATE.day.rows||{})[row.mid]||{};
+  var S=CL_STATE,day=S.day||{},d=(day.rows||{})[row.mid]||{},md=clMDef(row.mid);
   if(row.present){
     row.meals=d.meals!=null?d.meals:'Breakfast and Lunch';
-    row.social=d.social!=null?d.social:'Yes';
-    row.exercise=d.exercise!=null?d.exercise:'Yes';
-    row.act=d.act!=null?d.act:(CL_STATE.day.act||'');
-  }else{row.meals=row.status?'No Meals':'';row.social=row.status?'No':'';row.exercise=row.status?'No':'';row.act='';}
+    row.mealHelp=d.mealHelp!=null?d.mealHelp:md.mealHelp;
+    row.care=d.care!=null?d.care:md.care;
+    row.socLevel=d.socLevel!=null?d.socLevel:md.socLevel;
+    row.exercise=d.exercise!=null?d.exercise:(day.noEx?'No':'Yes');
+    row.act=d.act!=null?d.act:(day.act||'');
+    row.act2=d.act2!=null?d.act2:(day.act2||'');
+  }else{row.meals=row.status?'No Meals':'';row.mealHelp=row.status?'No':'';row.care=row.status?'No':'';row.socLevel='';row.exercise='';row.act='';row.act2='';}
   row.notes=d.notes||'';
+}
+// 새 양식 R~T칸: 아침 체조(Gentle Exercise) + 활동 A·B의 CenterLight 분류 (같은 분류는 한 번만)
+function clRowCats(row){
+  var cats=[],miss=[];if(!row.present)return {cats:cats,miss:miss};
+  if(row.exercise==='Yes')cats.push('Gentle Exercise');
+  [row.act,row.act2].forEach(function(ko){if(!ko)return;var c=clActCat(ko);if(!c){miss.push(ko);return;}if(cats.indexOf(c)<0)cats.push(c);});
+  return {cats:cats.slice(0,3),miss:miss};
+}
+// 새 양식 U칸: 그날 센터 차량(배차 회차, 택시 포함)을 한 번이라도 탔으면 Yes
+function clRowRode(row){
+  if(!row.present)return false;var mid=String(row.mid);
+  return (CL_STATE.runs||[]).some(function(run){return (run.mids||[]).indexOf(mid)>=0&&clTripEff(run,mid).res==='ride';});
 }
 async function clGather(iso){
   if(typeof _attReady!=='undefined'&&!_attReady[iso]){var ok=await loadAttFromSheets(iso,{quiet:true});if(!ok&&!_attReady[iso])throw new Error('출결 기록을 불러오지 못했습니다. 열려 있는 다른 창을 닫고 다시 시도해주세요.');}
@@ -218,6 +268,9 @@ async function clGather(iso){
   var dayRow=srows.find(function(r){return String(r['Key']||'')==='cl_day_'+iso;}),actRow=srows.find(function(r){return String(r['Key']||'')==='cl_activities';});
   var day={act:'',rows:{}};if(dayRow&&dayRow['Value']){try{day=Object.assign(day,JSON.parse(dayRow['Value']));}catch(e){}}
   if(actRow&&actRow['Value']){try{var list=JSON.parse(actRow['Value']);if(Array.isArray(list)&&list.length)CL_ACTS=list;}catch(e){}}
+  clFillCats(CL_ACTS);
+  var mdRow=srows.find(function(r){return String(r['Key']||'')==='cl_member_defaults';});CL_MDEF={};
+  if(mdRow&&mdRow['Value']){try{var md=JSON.parse(mdRow['Value']);if(md&&typeof md==='object')CL_MDEF=md;}catch(e){}}
   if(!day.runs)day.runs={};if(!day.runBy)day.runBy={};if(!day.trip)day.trip={};if(!day.keep)day.keep={};if(!day.runInc)day.runInc={};
   CL_STATE={iso:iso,rows:[],totalOnSite:0,unmarkedAll:0,day:day,excl:excl,warnings:[],runs:[]};
   // 그날 배차 회차 (CenterLight 멤버가 탄 회차만) — 차량별 도착·출발 시간 입력용
@@ -246,7 +299,7 @@ async function clGather(iso){
     if(!st&&!scheduledOn(m,iso))return;
     var nm=clNames(m),ex=fromExcl?excl[m.id]:null;
     var row={mid:m.id,kr:m.kr,last:nm.last,first:nm.first,city:clCity(m),clId:String(m.mltc||'').trim(),status:st,present:st==='in'||st==='late',
-      fromExcl:fromExcl,excl:ex,timeIn:normTime(r.signIn),timeOut:normTime(r.signOut),reason:(ex&&ex.raw?String(ex.raw['결석사유']||''):r.clReason)||'',problems:[]};
+      fromExcl:fromExcl,excl:ex,timeIn:normTime(r.signIn),timeOut:normTime(r.signOut),reason:clReasonNorm((ex&&ex.raw?String(ex.raw['결석사유']||''):r.clReason)||''),problems:[]};
     if(st&&!row.present&&!row.reason)row.reason=clDefaultReason(st);
     var amRs=CL_STATE.runs.filter(function(x){return x.dir==='in'&&x.mids.indexOf(String(m.id))>=0;}),pmRs=CL_STATE.runs.filter(function(x){return x.dir==='out'&&x.mids.indexOf(String(m.id))>=0;});
     var amR=amRs[0],pmR=pmRs[0];
@@ -267,6 +320,9 @@ function clRecheck(row){
     if(!row.timeIn)p.push('Time In 없음');
     if(!row.timeOut)p.push('Time Out 없음');
     if(row.timeIn&&row.timeOut&&row.timeOut<=row.timeIn)p.push('Time Out이 Time In보다 빠름');
+    var ac=clRowCats(row);
+    ac.miss.forEach(function(ko){p.push('활동 "'+ko+'" CenterLight 분류 없음 — 활동 이름·분류 고치기');});
+    if(!ac.cats.length&&!ac.miss.length)p.push('활동 없음 (R칸) — 오늘 활동·아침 체조 확인');
   }else if(!row.reason)p.push('결석 사유 선택');
   // 차량 회차별 검사 (오전·오후)
   [['in','AM',row.amRun,row.amRunCount,row.noRideAM,'timeIn'],['out','PM',row.pmRun,row.pmRunCount,row.noRidePM,'timeOut']].forEach(function(x){
@@ -369,6 +425,7 @@ function clDayChanged(i,field,val){
   var r=CL_STATE.rows[i];if(r)r[field]=val;
   if(r){var d=CL_STATE.day.rows[r.mid]=CL_STATE.day.rows[r.mid]||{};d[field]=val;}
   clQueueDaySave();
+  if(r&&['act','act2','exercise'].indexOf(field)>=0){clRecheck(r);clRenderPreview();}
 }
 function clQueueDaySave(){clearTimeout(_clDayTimer);var st=document.getElementById('cl-status');if(st)st.textContent='저장 대기…';_clDayTimer=setTimeout(clSaveDay,800);}
 async function clSaveDay(){
@@ -421,48 +478,66 @@ function clRenderPreview(){
   var probs=S.rows.filter(function(r){return r.problems.length;}).length;
   var infoHTML='<details '+(miss.length?'open':'')+' style="background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:10px"><summary style="font-weight:700;cursor:pointer">🏢 센터 정보 (양식 A~E칸)'+(miss.length?' <span style="color:#C0392B">— 빈칸 '+miss.length+'개</span>':' ✓')+'</summary>'
     +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:8px">'
-    +[['acsName','ACS Name (센터 이름)'],['director','Program Director'],['submitter','Submitter (제출자 이름)'],['submitterTitle','제출자 직함 (Occupancy)'],['address','ACS Address'],['taxId','Tax ID'],['recSupervisor','CenterLight Recreation Supervisor 이름'],['recSupervisorContact','Supervisor 연락처 (전화/이메일)'],['transportSupervisor','차량 로그 Supervisor (우리 쪽 서명자)']]
+    +[['acsName','ACS Name (센터 이름)'],['director','Program Director'],['submitter','Submitter (제출자 이름)'],['submitterTitle','제출자 직함'],['address','ACS Address'],['taxId','Tax ID'],['recSupervisor','CenterLight Recreation Supervisor 이름 (여러 명이면 쉼표)'],['recSupervisorContact','Supervisor 연락처 (전화/이메일)'],['transportSupervisor','차량 로그 Supervisor (우리 쪽 서명자)']]
       .map(function(f){return '<label style="font-size:11px;color:#555">'+f[1]+'<input class="m-input" id="cl-i-'+f[0]+'" value="'+clEsc(info[f[0]]||'')+'" style="font-size:13px;margin-top:2px"></label>';}).join('')
     +'</div><div style="margin-top:8px;display:flex;gap:8px;align-items:center"><button class="btn-sm" onclick="clSaveInfo().catch(function(e){alert(\'저장 실패: \'+e.message)})">저장</button><span id="cl-info-status" style="font-size:12px;color:#34C759"></span></div></details>';
   var warn=S.warnings.map(function(w){return '<div style="background:#FFF4E5;border:1px solid #FFD8A8;color:#8A4B00;border-radius:10px;padding:8px 10px;font-size:12px;margin-bottom:6px">⚠️ '+clEsc(w)+'</div>';}).join('');
-  var actBar='<div style="background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:14px">🎯 오늘 활동</b>'
-    +'<select id="cl-day-act" onchange="clSetDayAct(this.value)" style="font-size:14px;padding:5px 8px"><option value="">— 선택 —</option>'+CL_ACTS.map(function(a){return '<option value="'+clEsc(a.ko)+'"'+(a.ko===S.day.act?' selected':'')+'>'+clEsc(a.ko)+'</option>';}).join('')+'<option value="__add">+ 활동 추가</option></select>'
-    +'<span style="font-size:12px;color:#666">'+(S.day.act?'엑셀: '+clEsc(clActEn(S.day.act)):'')+'</span><button class="btn-sm" onclick="clEditActivityNames()">영어 이름 고치기</button>'
-    +'<span style="font-size:11px;color:#888">고르면 출석자 전원에게 들어갑니다. 참여 안 한 멤버만 아래 줄에서 바꾸세요.</span></div>';
-  var table=S.rows.length?'<div style="overflow:auto;background:#fff;border-radius:12px"><table style="border-collapse:collapse;width:100%;font-size:12px;min-width:1050px"><thead><tr style="background:#E9EEF6">'
-    +['Participant','CL ID','Y/N','Absence Reason','Time In','Time Out','Meals','Social.','Exercise','Other Activities','Notes','확인 필요'].map(function(h){return '<th style="padding:6px;text-align:left;border-bottom:1px solid #ccd">'+h+'</th>';}).join('')+'</tr></thead><tbody>'
+  var actSel=function(key){var v=S.day[key]||'';return '<select id="cl-day-'+key+'" onchange="clSetDayAct(this.value,\''+key+'\')" style="font-size:14px;padding:5px 8px"><option value="">— '+(key==='act'?'활동 A':'활동 B')+' —</option>'+CL_ACTS.map(function(a){return '<option value="'+clEsc(a.ko)+'"'+(a.ko===v?' selected':'')+'>'+clEsc(a.ko)+'</option>';}).join('')+'<option value="__add">+ 활동 추가</option></select>';};
+  var catTxt=function(ko){if(!ko)return '';var c=clActCat(ko);return c?'→ '+clEsc(c):'<span style="color:#C0392B">→ 분류 없음</span>';};
+  var actBar='<div style="background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:10px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:14px">🎯 오늘 활동</b>'
+    +'<label style="font-size:13px;display:flex;align-items:center;gap:4px"><input type="checkbox" id="cl-day-ex"'+(S.day.noEx?'':' checked')+' onchange="clSetDayEx(this.checked)"> 아침 체조 (Gentle Exercise)</label>'
+    +actSel('act')+'<span style="font-size:12px;color:#666">'+catTxt(S.day.act)+'</span>'
+    +actSel('act2')+'<span style="font-size:12px;color:#666">'+catTxt(S.day.act2)+'</span>'
+    +'<button class="btn-sm" onclick="clEditActivityNames()">활동 이름·분류 고치기</button></div>'
+    +'<div style="font-size:11px;color:#888;margin-top:4px">고르면 출석자 전원에게 들어갑니다. 참여 안 한 멤버만 아래 줄에서 바꾸세요. 엑셀 R~T칸 = 아침 체조 + 활동 A·B의 CenterLight 분류 (같은 분류는 한 번만).</div></div>';
+  // 멤버별 기본값 (O·P·Q) — 그날 명단의 멤버
+  var mdHTML=S.rows.length?'<details style="background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:10px"><summary style="font-weight:700;cursor:pointer">👤 멤버별 기본값 — O 식사 도움 · P 개인 위생 · Q 사회활동</summary>'
+    +'<div style="font-size:11px;color:#666;margin:6px 0">처음에는 모두 No / No / Active입니다. 식사·개인 위생 도움이 필요한 분, 조용히 지켜보며 참여하는 분(Passive)만 바꾸세요. 여기서 바꾸면 앞으로 모든 날짜의 기본값이 되고, 그날만 다르면 아래 표에서 바꾸세요.</div>'
+    +'<table style="border-collapse:collapse;font-size:12px"><thead><tr style="background:#F2F2F7"><th style="padding:4px 8px;text-align:left">Participant</th><th style="padding:4px 8px">O 식사 도움</th><th style="padding:4px 8px">P 개인 위생</th><th style="padding:4px 8px">Q 사회활동</th></tr></thead><tbody>'
+    +S.rows.map(function(r,i){var md=clMDef(r.mid),mid=clEsc(r.mid);
+      return '<tr style="border-top:1px solid #eee"><td style="padding:4px 8px">'+clEsc(r.last)+', '+clEsc(r.first)+' <span style="color:#888;font-size:10px">'+clEsc(r.kr)+'</span></td>'
+        +'<td style="padding:4px 8px">'+clSel('cl-md-o-'+i,CL_YN,md.mealHelp,'clSetMemberDefault(\''+mid+'\',\'mealHelp\',this.value)',false)+'</td>'
+        +'<td style="padding:4px 8px">'+clSel('cl-md-p-'+i,CL_YN,md.care,'clSetMemberDefault(\''+mid+'\',\'care\',this.value)',false)+'</td>'
+        +'<td style="padding:4px 8px">'+clSel('cl-md-q-'+i,CL_SOC,md.socLevel,'clSetMemberDefault(\''+mid+'\',\'socLevel\',this.value)',false)+'</td></tr>';
+    }).join('')+'</tbody></table></details>':'';
+  var table=S.rows.length?'<div style="overflow:auto;background:#fff;border-radius:12px"><table style="border-collapse:collapse;width:100%;font-size:12px;min-width:1350px"><thead><tr style="background:#E9EEF6">'
+    +['Participant','CL ID','Y/N','Absence Reason','Time In','Time Out','N 식사','O 식사 도움','P 개인 위생','Q 사회활동','아침 체조','활동 A','활동 B','U 차량','Notes (내부)','확인 필요'].map(function(h){return '<th style="padding:6px;text-align:left;border-bottom:1px solid #ccd">'+h+'</th>';}).join('')+'</tr></thead><tbody>'
     +S.rows.map(function(r,i){
       var yn=!r.status?'':(r.present?'Y':'N');
       var ynCell=r.fromExcl?'<b>N</b><div style="font-size:10px;color:#888">기간 부재<br>출석 탭에서 변경</div>':clSel('cl-yn-'+i,['Y','N'],yn,'clSetYN('+i+',this)');
+      var ac=clRowCats(r),cats=ac.cats.length?'<div style="font-size:10px;color:#0C447C;margin-top:2px">R~T: '+clEsc(ac.cats.join(' · '))+'</div>':'';
+      var ch=function(id,opts,field){return clSel('cl-'+id+'-'+i,opts,r[field],'clDayChanged('+i+',\''+field+'\',this.value)',false);};
       return '<tr style="border-bottom:1px solid #eee'+(r.problems.length?';background:#FFF8F0':'')+'">'
         +'<td style="padding:5px"><b>'+clEsc(r.last)+', '+clEsc(r.first)+'</b> '+clCityTag(r)+'<div style="color:#888;font-size:10px">'+clEsc(r.kr)+'</div><div style="color:#0C447C;font-size:10px">'+(r.amLabel||r.pmLabel?clEsc((r.amLabel?'AM '+r.amLabel:'')+(r.amLabel&&r.pmLabel?' / ':'')+(r.pmLabel?'PM '+r.pmLabel:'')):(r.present?'<span style="color:#B35900">배차 없음 — 시간 개별 입력</span>':''))+'</div></td>'
         +'<td>'+clEsc(r.clId||'—')+'</td><td>'+ynCell+'</td>'
         +'<td>'+(r.status&&!r.present?clSel('cl-r-'+i,CL_ABSENCE_REASONS,r.reason,'clSetReason('+i+',this.value)')+(r.fromExcl&&r.excl?'<div style="font-size:10px;color:#888">('+clEsc(clUSDate(r.excl.start))+(r.excl.end?' ~ '+clEsc(clUSDate(r.excl.end)):' ~')+') 기간 전체</div>':''):'')+'</td>'
         +'<td>'+(r.present?'<input type="time" value="'+clEsc(r.timeIn)+'" onchange="clSetTime('+i+',\'in\',this)" style="font-size:12px;width:100px">'+clKeepBox(r,'in'):'')+'</td>'
         +'<td>'+(r.present?'<input type="time" value="'+clEsc(r.timeOut)+'" onchange="clSetTime('+i+',\'out\',this)" style="font-size:12px;width:100px">'+clKeepBox(r,'out'):'')+'</td>'
-        +'<td>'+(r.present?clSel('cl-m-'+i,CL_MEALS,r.meals,'clDayChanged('+i+',\'meals\',this.value)',false):clEsc(r.meals))+'</td>'
-        +'<td>'+(r.present?clSel('cl-s-'+i,['Yes','No'],r.social,'clDayChanged('+i+',\'social\',this.value)',false):clEsc(r.social))+'</td>'
-        +'<td>'+(r.present?clSel('cl-e-'+i,['Yes','No'],r.exercise,'clDayChanged('+i+',\'exercise\',this.value)',false):clEsc(r.exercise))+'</td>'
+        +'<td>'+(r.present?ch('m',CL_MEALS,'meals'):clEsc(r.meals))+'</td>'
+        +'<td>'+(r.present?ch('o',CL_YN,'mealHelp'):clEsc(r.mealHelp))+'</td>'
+        +'<td>'+(r.present?ch('p',CL_YN,'care'):clEsc(r.care))+'</td>'
+        +'<td>'+(r.present?ch('q',CL_SOC,'socLevel'):'')+'</td>'
+        +'<td>'+(r.present?ch('e',CL_YN,'exercise'):'')+'</td>'
         +'<td>'+(r.present?clSel('cl-a-'+i,clActOptions(),r.act,'clDayChanged('+i+',\'act\',this.value)'):'')+'</td>'
-        +'<td><input value="'+clEsc(r.notes)+'" placeholder="English" onchange="clDayChanged('+i+',\'notes\',this.value)" style="font-size:12px;width:120px"></td>'
+        +'<td>'+(r.present?clSel('cl-b-'+i,clActOptions(),r.act2,'clDayChanged('+i+',\'act2\',this.value)')+cats:'')+'</td>'
+        +'<td>'+(r.status?(clRowRode(r)?'<b style="color:#1A7A3C">Yes</b>':'No'):'')+'</td>'
+        +'<td><input value="'+clEsc(r.notes)+'" placeholder="엑셀에 안 들어감" onchange="clDayChanged('+i+',\'notes\',this.value)" style="font-size:12px;width:120px"></td>'
         +'<td style="color:#C0392B;font-size:11px">'+clEsc(r.problems.join(' · '))+'</td></tr>';
     }).join('')+'</tbody></table></div>':'<div class="empty-msg">이 날짜에 출석 예정이거나 기록이 있는 CenterLight 멤버가 없습니다.</div>';
   var inc=(typeof incidents!=='undefined'?incidents:[]).filter(function(x){return String(x['날짜']||'').slice(0,10)===S.iso&&clIsCLMember(x['멤버ID'],S.iso);});
-  b.innerHTML=infoHTML+warn+actBar+clRunsHTML()
-    +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 10px"><div class="sbox" style="min-width:140px"><div class="sv c-green">'+S.totalOnSite+'</div><div class="sl">모든 보험 출석 인원 (S칸·Occupancy)</div></div><div class="sbox" style="min-width:160px"><div class="sv c-blue">'+(S.clIn||0)+' <span style="font-size:15px;color:#8E8E93">/ 결석 '+(S.clOut||0)+'</span></div><div class="sl">CenterLight 출석 / 결석 (명단 '+S.rows.length+'명)</div></div><div class="sbox" style="min-width:140px"><div class="sv '+(probs?'c-red':'c-green')+'">'+probs+'</div><div class="sl">확인 필요한 줄</div></div></div>'
+  b.innerHTML=infoHTML+warn+actBar+mdHTML+clRunsHTML()
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 10px"><div class="sbox" style="min-width:140px"><div class="sv c-green">'+S.totalOnSite+'</div><div class="sl">모든 보험 출석 인원 (앱 집계 · 제출 안 함)</div></div><div class="sbox" style="min-width:160px"><div class="sv c-blue">'+(S.clIn||0)+' <span style="font-size:15px;color:#8E8E93">/ 결석 '+(S.clOut||0)+'</span></div><div class="sl">CenterLight 출석 / 결석 (명단 '+S.rows.length+'명)</div></div><div class="sbox" style="min-width:140px"><div class="sv '+(probs?'c-red':'c-green')+'">'+probs+'</div><div class="sl">확인 필요한 줄</div></div></div>'
     +table
-    +'<div style="font-size:11px;color:#666;margin:6px 2px 12px">Y/N·Time In/Out·결석 사유는 <b>앱 출결에 바로 저장</b>됩니다 (총인원에도 반영, 바꾼 내역은 서버 변경 기록에 남음). 종이 Sign-In Sheet·출석부에 적힌 대로만 입력하세요. 식사·Socialization·Exercise는 출석자 기본값(Breakfast and Lunch / Yes / Yes)이며, 실제와 다른 멤버만 바꾸세요. 바꾼 내용은 자동 저장됩니다.</div>'
-    +'<div style="background:#fff;border-radius:12px;padding:12px;margin-bottom:10px"><div style="font-weight:700;margin-bottom:8px">📊 엑셀 제출</div><div style="display:flex;gap:8px;flex-wrap:wrap">'
-    +'<button class="btn btn-primary" onclick="clExportAttendance()">Daily Attendance Report (.xlsx)</button>'
-    +'<button class="btn btn-secondary" onclick="clExportOccupancy()">Daily Occupancy Attestation (.xlsx)</button></div>'
-    +(inc.length?'<div style="margin-top:10px;font-size:13px"><b>이 날짜 CenterLight 사고 '+inc.length+'건</b> (사고마다 파일 1개): '+inc.map(function(x){return '<button class="btn-sm" onclick="clDownloadIncident(\''+clEsc(x['ID'])+'\')">'+clEsc(x['한글이름']||'')+' '+clEsc(x['시간']||'')+'</button>';}).join(' ')+'</div>':'<div style="margin-top:8px;font-size:12px;color:#888">이 날짜 CenterLight 멤버 사고 기록 없음</div>')
+    +'<div style="font-size:11px;color:#666;margin:6px 2px 12px">Y/N·Time In/Out·결석 사유는 <b>앱 출결에 바로 저장</b>됩니다 (총인원에도 반영, 바꾼 내역은 서버 변경 기록에 남음). 종이 Sign-In Sheet·출석부에 적힌 대로만 입력하세요. 출석자 기본값: 식사 Breakfast and Lunch · O/P/Q는 멤버별 기본값 · 아침 체조 Yes · 오늘 활동. 실제와 다른 멤버만 바꾸세요 (자동 저장). U 차량은 위 차량 회차 기록(탑승)으로 정해집니다. Notes는 서비스 노트용이며 엑셀에는 들어가지 않습니다.</div>'
+    +'<div style="background:#fff;border-radius:12px;padding:12px;margin-bottom:10px"><div style="font-weight:700;margin-bottom:8px">📊 엑셀 제출 (Monday 포털)</div><div style="display:flex;gap:8px;flex-wrap:wrap">'
+    +'<button class="btn btn-primary" onclick="clExportAttendance()">Daily Attendance Report (.xlsx)</button></div>'
+    +'<div style="font-size:11px;color:#666;margin-top:6px">12/17 안내: Daily Occupancy Attestation과 따로 내던 Transportation Log는 더 이상 내지 않습니다. Sign-In Sheet는 CenterLight 빈 양식에 손으로 씁니다.</div>'
+    +(inc.length?'<div style="margin-top:10px;font-size:13px"><b>이 날짜 CenterLight 사고 '+inc.length+'건</b> (사고마다 파일 1개, Recreation Supervisor 두 분께 이메일): '+inc.map(function(x){return '<button class="btn-sm" onclick="clDownloadIncident(\''+clEsc(x['ID'])+'\')">'+clEsc(x['한글이름']||'')+' '+clEsc(x['시간']||'')+'</button>';}).join(' ')+'</div>':'<div style="margin-top:8px;font-size:12px;color:#888">이 날짜 CenterLight 멤버 사고 기록 없음</div>')
     +'</div>'
-    +'<div style="background:#fff;border-radius:12px;padding:12px"><div style="font-weight:700;margin-bottom:8px">🖨️ 인쇄 후 서명·스캔해서 PDF 제출</div><div style="display:flex;gap:8px;flex-wrap:wrap">'
-    +'<button class="btn btn-secondary" onclick="clPrintSignIn(false)">Sign-In Sheet — 명단만 (시간은 손으로)</button>'
-    +'<button class="btn btn-secondary" onclick="clPrintSignIn(true)">Sign-In Sheet — 입력한 시간 채우기</button>'
+    +'<div style="background:#fff;border-radius:12px;padding:12px"><div style="font-weight:700;margin-bottom:8px">🖨️ 차량 기록 인쇄 (내부 보관·감사 대비 — CenterLight에 내지 않음)</div><div style="display:flex;gap:8px;flex-wrap:wrap">'
     +'<button class="btn btn-secondary" onclick="clPrintTripSheets(false)">🚐 운행 메모지 (아침, 기사용)</button>'
-    +'<button class="btn btn-secondary" onclick="clPrintTripSheets(true)">🚐 Daily Transportation Log (최종, 제출용)</button></div>'
-    +'<div style="font-size:11px;color:#666;margin-top:6px">Sign-In Sheet "입력한 시간 채우기"는 CenterLight Recreation Supervisor에게 괜찮은지 먼저 확인하고 쓰세요. 차량: 아침에 운행 메모지를 인쇄해 기사에게 주고(운행 중에 기록), 사무실에서 위 차량 회차에 입력한 뒤 최종 기록지를 인쇄해 기사 확인 서명을 받고 메모지를 뒤에 붙여 제출합니다.</div></div>';
+    +'<button class="btn btn-secondary" onclick="clPrintTripSheets(true)">🚐 차량 기록지 (최종, 기사 확인 서명)</button></div>'
+    +'<div style="font-size:11px;color:#666;margin-top:6px">아침에 운행 메모지를 인쇄해 기사에게 주고(운행 중에 기록), 사무실에서 위 차량 회차에 입력한 뒤 최종 기록지를 인쇄해 기사 확인 서명을 받아 메모지와 함께 보관하세요. 감사 때 차량 기록(Transportation records)을 볼 수 있습니다.</div></div>';
 }
 // ══════════════════════════════════════════════════════════════
 // 차량 회차: 센터 시간 · 운행 메모지 내용 입력 · 맞추기
@@ -624,12 +699,19 @@ async function clAlignAll(){
   clRenderPreview();
   await clAfterAlign(list.map(function(x){return x.run.id;}),n-fail.length,fail);
 }
-async function clSetDayAct(val){
-  var S=CL_STATE,prev=S.day.act||'';
+async function clSetDayAct(val,key){
+  key=key==='act2'?'act2':'act';var S=CL_STATE,prev=S.day[key]||'';
   if(val==='__add'){val=await clAddActivity();if(!val){clRenderPreview();return;}}
-  S.day.act=val;
+  S.day[key]=val;
   // 줄에서 따로 바꾼 멤버는 그대로, 나머지 출석자는 오늘 활동으로
-  S.rows.forEach(function(r){if(!r.present)return;var d=S.day.rows[r.mid];if(d&&d.act!=null&&d.act!==prev)return;if(d)delete d.act;r.act=val;});
+  S.rows.forEach(function(r){if(!r.present)return;var d=S.day.rows[r.mid];if(d&&d[key]!=null&&d[key]!==prev)return;if(d)delete d[key];r[key]=val;clRecheck(r);});
+  clQueueDaySave();clRenderPreview();
+}
+// 오늘 아침 체조를 했는지 (기본: 함) — 끄면 출석자 기본값이 No
+function clSetDayEx(on){
+  var S=CL_STATE,prev=S.day.noEx?'No':'Yes',nv=on?'Yes':'No';
+  if(on)delete S.day.noEx;else S.day.noEx=true;
+  S.rows.forEach(function(r){if(!r.present)return;var d=S.day.rows[r.mid];if(d&&d.exercise!=null&&d.exercise!==prev)return;if(d)delete d.exercise;r.exercise=nv;clRecheck(r);});
   clQueueDaySave();clRenderPreview();
 }
 async function clSetYN(i,el){
@@ -701,35 +783,29 @@ async function clSetTime(i,which,el){
 }
 
 // ── 엑셀 만들기 ─────────────────────────────────────────────────
-function clCheckBeforeExport(kind){
+function clCheckBeforeExport(){
   var miss=clInfoMissing();
   if(miss.length){alert('센터 정보 빈칸을 먼저 채우고 저장해주세요.');var d=document.querySelector('#cl-body details');if(d)d.open=true;return false;}
   var S=CL_STATE,msgs=[];
-  if(S.unmarkedAll)msgs.push('출석 미표시 '+S.unmarkedAll+'명 (총인원에 영향)');
-  if(kind==='att'){var p=S.rows.filter(function(r){return r.problems.length;});if(p.length)msgs.push('확인 필요한 CenterLight 멤버 '+p.length+'명');
-    var kor=S.rows.filter(function(r){return /[\u3131-\uD79D]/.test(r.notes);});if(kor.length)msgs.push('Notes에 한글 '+kor.length+'줄 (영어로 써주세요)');
-    var noEn=S.rows.filter(function(r){return r.present&&r.act&&!clActEn(r.act);});if(noEn.length)msgs.push('영어 이름이 없는 활동 '+noEn.length+'줄');}
+  var p=S.rows.filter(function(r){return r.problems.length;});if(p.length)msgs.push('확인 필요한 CenterLight 멤버 '+p.length+'명');
+  var un=S.rows.filter(function(r){return !r.status;});if(un.length)msgs.push('Y/N을 고르지 않은 멤버 '+un.length+'명 (파일에 들어가지 않음)');
   if(msgs.length&&!confirm('아직 확인할 것이 있습니다:\n• '+msgs.join('\n• ')+'\n\n빈칸이 있는 채로 파일을 만들까요? (제출 전에 고치는 것을 권합니다)'))return false;
   return true;
 }
+// 12/17 새 양식 (A~U): N 식사 · O 식사 도움 · P 개인 위생 · Q 사회활동 · R~T 활동 1~3 · U 차량
 async function clExportAttendance(){
-  if(!clCheckBeforeExport('att'))return;
+  if(!clCheckBeforeExport())return;
   var S=CL_STATE,I=CL_INFO;
   try{
     var rows=S.rows.filter(function(r){return r.status;}).map(function(r){
-      return [{s:I.acsName},{s:I.director},{s:I.submitter},{s:I.address},{s:I.taxId},{s:r.last},{s:r.first},{s:r.clId},{d:S.iso},{s:r.present?'Y':'N'},{s:r.present?'':r.reason},
-        r.present&&r.timeIn?{tm:r.timeIn}:null,r.present&&r.timeOut?{tm:r.timeOut}:null,{s:r.meals},{s:r.social},{s:r.exercise},{s:r.present?clActEn(r.act):''},{s:r.notes},{n:S.totalOnSite}];
+      var c=clRowCats(r).cats;
+      return [{s:I.acsName},{s:I.director},{s:I.submitter},{s:I.address},{s:I.taxId},{s:r.last},{s:r.first},{s:r.clId},{d:S.iso},{s:r.present?'Yes':'No'},{s:r.present?'':clReasonNorm(r.reason)},
+        r.present&&r.timeIn?{tm:r.timeIn}:null,r.present&&r.timeOut?{tm:r.timeOut}:null,
+        {s:r.meals},{s:r.mealHelp},{s:r.care},{s:r.present?r.socLevel:''},{s:c[0]||''},{s:c[1]||''},{s:c[2]||''},{s:clRowRode(r)?'Yes':'No'}];
     });
     if(!rows.length){alert('출석 표시된 CenterLight 멤버가 없습니다.');return;}
     clDownload(await clFillTemplate(CL_TEMPLATES.att,rows),clFilePrefix()+'_CenterLight_Daily_Attendance_'+S.iso+'.xlsx');
   }catch(e){alert('❌ 엑셀 만들기 실패: '+(e.message||e));}
-}
-async function clExportOccupancy(){
-  if(!clCheckBeforeExport('occ'))return;
-  var S=CL_STATE,I=CL_INFO;
-  if(!confirm(clUSDate(S.iso)+' 모든 보험 출석 인원 '+S.totalOnSite+'명\n확인자: '+I.submitter+' ('+I.submitterTitle+')\n\n출석 기록과 맞는지 확인하셨나요? (Attestation = 이 숫자를 확인했다는 서명입니다)'))return;
-  try{clDownload(await clFillTemplate(CL_TEMPLATES.occ,[[{n:S.totalOnSite},{s:I.submitter},{s:I.submitterTitle}]]),clFilePrefix()+'_CenterLight_Occupancy_Attestation_'+S.iso+'.xlsx');}
-  catch(e){alert('❌ 엑셀 만들기 실패: '+(e.message||e));}
 }
 async function clDownloadIncident(id){
   var inc=(typeof incidents!=='undefined'?incidents:[]).find(function(x){return String(x['ID'])===String(id);});
@@ -754,11 +830,11 @@ async function clDownloadIncident(id){
 async function clIncidentReminder(){
   try{if(!CL_INFO)await clLoadInfo();}catch(e){}
   var I=CL_INFO||{};
-  alert('⚠️ CenterLight 멤버 사고입니다.\n\n1) 지금 바로 CenterLight Recreation Supervisor에게 연락하세요'+(I.recSupervisor||I.recSupervisorContact?':\n   '+[I.recSupervisor,I.recSupervisorContact].filter(Boolean).join(' · '):'.')+'\n   (파일 제출만으로는 즉시 연락을 대신할 수 없습니다)\n2) 사고 목록의 "CenterLight 양식" 버튼으로 Incident Report 파일을 만들어 제출하세요.');
+  alert('⚠️ CenterLight 멤버 사고입니다.\n\n1) 지금 바로 CenterLight Recreation Supervisor에게 연락하세요'+(I.recSupervisor||I.recSupervisorContact?':\n   '+[I.recSupervisor,I.recSupervisorContact].filter(Boolean).join(' · '):'.')+'\n   (파일 제출만으로는 즉시 연락을 대신할 수 없습니다 — 이메일이나 전화)\n2) 사고 목록의 "CenterLight 양식" 버튼으로 Incident Report 파일을 만들어 '+(I.recSupervisor?'Recreation Supervisor('+I.recSupervisor+')':'Recreation Supervisor 두 분')+'께 이메일로 보내세요.');
 }
 
 // ══════════════════════════════════════════════════════════════
-// 인쇄: Sign-In Sheet / Transportation Log
+// 인쇄: 운행 메모지 / 차량 기록지 (내부 보관 — 12/17부터 CenterLight에 내지 않음)
 // ══════════════════════════════════════════════════════════════
 function clOpenPrint(title,css,body){
   var w=window.open('','_blank');if(!w){alert('팝업 차단을 해제해주세요.');return;}
@@ -767,22 +843,6 @@ function clOpenPrint(title,css,body){
     +'.bar{position:sticky;top:0;text-align:right;padding:6px 0;z-index:2}.bar button{font:13px Arial;padding:7px 16px;cursor:pointer}@media print{.bar{display:none}.pg{break-after:page}.pg:last-child{break-after:auto}}'
     +'table{border-collapse:collapse;width:100%}th,td{border:1px solid #000}'+css+'</style></head><body><div class="bar"><button onclick="window.print()">Print / Save as PDF</button></div>'+body+'</body></html>');
   w.document.close();
-}
-async function clPrintSignIn(fill){
-  var S=CL_STATE,I=CL_INFO||clDefaultInfo();
-  var list=S.rows.filter(function(r){return fill?r.present:(!r.status||r.present);});
-  if(fill){var noTime=list.filter(function(r){return !r.timeIn||!r.timeOut;});if(noTime.length&&!confirm('Time In/Out이 없는 멤버가 '+noTime.length+'명 있습니다. 빈칸으로 인쇄할까요?'))return;}
-  if(!list.length){alert(fill?'출석 표시된 CenterLight 멤버가 없습니다.':'출석 예정인 CenterLight 멤버가 없습니다.');return;}
-  var minRows=Math.max(list.length+3,22),rows='';
-  for(var i=0;i<minRows;i++){var r=list[i];
-    rows+='<tr><td class="n">'+(i+1)+'</td><td>'+(r?clEsc(r.clId):'')+'</td><td>'+(r?clEsc(r.first+' '+r.last):'')+'</td><td>'+(r?clEsc(CL_REASON_FOR_VISIT):'')+'</td><td class="t">'+(r&&fill?clEsc(clTime12(r.timeIn)):'')+'</td><td class="t">'+(r&&fill?clEsc(clTime12(r.timeOut)):'')+'</td><td></td></tr>';}
-  var css='@page{size:letter portrait;margin:10mm}.logo{height:42px}.top{text-align:center;margin-bottom:6px}.top h1{font-size:17px;margin:6px 0 2px;letter-spacing:.5px}.top .pp{font-size:12px;font-weight:bold}.dd{display:flex;gap:40px;font-size:13px;font-weight:bold;margin:8px 2px}.dd span{border-bottom:1px solid #000;min-width:150px;display:inline-block;font-weight:normal;padding:0 4px}'
-    +'th{font-size:10px;padding:4px 3px;background:#fff;vertical-align:bottom}th small{display:block;font-weight:normal;font-size:8.5px}td{height:24px;font-size:11.5px;padding:0 4px}td.n{width:22px;text-align:center;font-size:10px}td.t{text-align:center;width:72px}thead{display:table-header-group}tr{break-inside:avoid}.prog{font-size:10px;color:#333;text-align:right}';
-  var body='<div class="pg"><div class="top"><img class="logo" src="'+CL_TEMPLATES.logo+'" alt=""><h1>PARTICIPANTS DAILY SIGN-IN SHEET</h1><div class="pp">PLEASE PRINT CLEARLY</div></div>'
-    +'<div class="dd"><div>DAY: <span>'+clEsc(clDayName(S.iso))+'</span></div><div>DATE: <span>'+clEsc(clUSDate(S.iso))+'</span></div></div>'
-    +'<table><thead><tr><th></th><th style="width:15%">MEMBER ID</th><th style="width:25%">FIRST &amp; LAST NAME<small>Nombre de pila y apellido</small><small>名和姓</small></th><th style="width:20%">REASON FOR VISIT<small>RAZÓN DE LA VISITA</small><small>拜访原因</small></th><th>TIME IN<small>Tiempo en</small><small>到达时间</small></th><th>TIME OUT<small>Tiempo en</small><small>离开时间</small></th><th style="width:17%">Notes:</th></tr></thead><tbody>'+rows+'</tbody></table>'
-    +'<div class="prog">'+clEsc(I.acsName||'')+'</div></div>';
-  clOpenPrint('Sign-In Sheet '+S.iso,css,body);
 }
 // 차량 로그: 회차별 기록지 (자체 양식 — CenterLight 필수 항목 모두 포함, CenterLight 멤버만)
 //  final=false → 아침 운행 메모지 (기사가 운행 중에 적는 원본) / final=true → 최종 기록지 (사무실 입력 내용 인쇄, 기사 다음 날 확인 서명)

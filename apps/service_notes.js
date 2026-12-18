@@ -78,7 +78,8 @@ function snApplyName(text,m){
 }
 // AI에 보내기 전: 이 멤버 이름을 {NAME}으로 가림
 function snHideName(text,m){var t=String(text||'');snNameVariants(m).forEach(function(v){t=t.replace(new RegExp(v.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi'),'{NAME}');});return t;}
-function snIsCL(m){return !!m&&/centerlight/i.test(String(m['보험사']||'')+' '+String(m['MLTC']||''));}
+// CenterLight 멤버인지: 멤버 시트 '보험사'는 코드('CLP')로 저장됨 — 예전 글자('CenterLight PACE')도 인정
+function snIsCL(m){if(!m)return false;var ins=String(m['보험사']||'').trim();return /^clp$/i.test(ins)||/centerlight/i.test(ins+' '+String(m['MLTC']||''));}
 function snUser(){return (typeof _currentUser!=='undefined'&&_currentUser&&_currentUser.name)||'';}
 function snTitleSaved(){try{return localStorage.getItem('sn_title_'+snUser())||'';}catch(e){return '';}}
 function snTitleRemember(t){try{localStorage.setItem('sn_title_'+snUser(),t);}catch(e){}}
@@ -205,12 +206,14 @@ async function snLoad(kind,mid,period){
         if(!attSet[iso]&&!(day.rows||{})[String(mid)])return;
         var d=(day.rows||{})[String(mid)]||{},has=function(v){return v!=null&&String(v).trim()!=='';};
         // 직원이 이 멤버 칸에 직접 저장한 값만 사실로 (빈 칸은 미확인 → 보내지 않음)
-        var parts=[];if(has(d.meals))parts.push('Meals: '+d.meals);if(has(d.social))parts.push('Socialization: '+d.social);if(has(d.exercise))parts.push('Exercise: '+d.exercise);
-        if(has(d.act))parts.push('Activity: '+actEn(d.act));if(has(d.notes))parts.push('Notes: '+d.notes);
+        //  12/17 새 양식 값: 식사 도움(mealHelp)·개인 위생(care)·사회활동 Active/Passive(socLevel)·활동 B(act2). 예전 날짜의 social(Yes/No)도 그대로 읽음
+        var parts=[];if(has(d.meals))parts.push('Meals: '+d.meals);if(has(d.mealHelp))parts.push('Assistance with meals: '+d.mealHelp);if(has(d.care))parts.push('Personal care provided: '+d.care);
+        if(has(d.socLevel))parts.push('Socialization level: '+d.socLevel);else if(has(d.social))parts.push('Socialization: '+d.social);if(has(d.exercise))parts.push('Exercise: '+d.exercise);
+        [d.act,d.act2].forEach(function(a){if(has(a))parts.push('Activity: '+actEn(a));});if(has(d.notes))parts.push('Notes: '+d.notes);
         if(parts.length)out.refs.push({iso:iso,src:'CenterLight',text:parts.join(' · ')});
-        out.cl[iso]={meals:has(d.meals)?String(d.meals):'',social:has(d.social)?String(d.social):''};
+        out.cl[iso]={meals:has(d.meals)?String(d.meals):'',social:has(d.socLevel)?'Yes':(has(d.social)?String(d.social):'')};
         // 그날 센터 전체 활동은 개인 참여가 확인되지 않음 → 화면 참고만, AI에는 보내지 않음
-        if(!has(d.act)&&has(day.act))out.refs.push({iso:iso,src:'CenterLight',text:'센터 활동: '+actEn(day.act)+' (개인 참여 미확인)',ai:false});
+        [['act','act'],['act2','act2']].forEach(function(k){if(!has(d[k[0]])&&has(day[k[1]]))out.refs.push({iso:iso,src:'CenterLight',text:'센터 활동: '+actEn(day[k[1]])+' (개인 참여 미확인)',ai:false});});
       });
     }catch(e){out.refs.push({iso:'',src:'안내',text:'CenterLight 일일 기록을 불러오지 못했습니다: '+(e.message||e)});}
   }
